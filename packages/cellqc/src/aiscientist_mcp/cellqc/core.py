@@ -478,15 +478,49 @@ def _publish_result(
     return copied, pointer
 
 
-def _counts_layer_note(ambient: str) -> str:
-    """One sentence on what ``layers['counts']`` holds, for the checkpoint, the result and the report."""
+def _ambient_fallbacks(status_rows: list[dict[str, str]], samples: list[str]) -> dict[str, str]:
+    """The libraries of ``samples`` whose applied ambient method failed, so CellQC kept their
+    uncorrected Cell Ranger counts (``qc_status.csv``: step ``ambient``, status ``fallback``), and why."""
+    wanted = set(samples)
+    return {
+        row["sample"]: re.sub(r";?\s*uncorrected Cell Ranger counts used\.?$", "", (row.get("message") or "").strip())
+        or "no reason given"
+        for row in status_rows
+        if row.get("sample") in wanted
+        and (row.get("step") or "").strip() == "ambient"
+        and (row.get("status") or "").strip() == "fallback"
+    }
+
+
+def _counts_layer_note(ambient: str, fallbacks: dict[str, str] | None = None, libraries: list[str] = ()) -> str:
+    """One sentence on what ``layers['counts']`` holds, for the checkpoint, the result and the report.
+
+    It follows what each library got, not the method asked for: a library whose ``ambient`` method
+    failed keeps its uncorrected Cell Ranger counts (staging run c2188e39224b, Sample2_Ddx41: SoupX
+    "subscript out of bounds", and the result still said "ambient-corrected ... (soupx)"). The words
+    before the first ':' carry the fact on their own."""
     if str(ambient).lower() in ("none", "", "false", "off"):
         return (
             "integer UMI counts of the cells that passed CellQC, with no ambient-RNA correction (ambient_method=none)"
         )
+    fallbacks = fallbacks or {}
+    fell = [s for s in libraries if s in fallbacks]
+    if not fell:
+        return (
+            f"ambient-corrected integer UMI counts from CellQC ({ambient}), not the Cell Ranger "
+            "matrix: ambient RNA has already been subtracted from every cell"
+        )
+    why = "; ".join(f"{s}: {fallbacks[s]}" for s in fell)
+    kept = [s for s in libraries if s not in fallbacks]
+    if not kept:
+        return (
+            "integer UMI counts of the cells that passed CellQC, NOT ambient-corrected: "
+            f"{ambient} failed, so CellQC kept the uncorrected Cell Ranger counts ({why})"
+        )
     return (
-        f"ambient-corrected integer UMI counts from CellQC ({ambient}), not the Cell Ranger "
-        "matrix: ambient RNA has already been subtracted from every cell"
+        f"integer UMI counts of the cells that passed CellQC, ambient-corrected ({ambient}) for "
+        f"{', '.join(kept)} but NOT for {', '.join(fell)}, which kept the uncorrected Cell Ranger "
+        f"counts: {ambient} failed there ({why})"
     )
 
 
@@ -715,7 +749,10 @@ def run_cellqc(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
     # What the counts layer IS. CellQC writes the AMBIENT-CORRECTED matrix, so these are not Cell
     # Ranger's counts: checked on run f3b8268c4fd4 (SoupX), every cell's total was lower and the
     # layer summed to 97.4% of the filtered matrix, yet its manuscript called the layer "pre-SoupX".
-    counts_layer = _counts_layer_note(ambient)
+    # Except for a library whose method failed: it falls back to the uncorrected counts.
+    fallbacks = {k: v for done in runs for k, v in _ambient_fallbacks(done["status_rows"], done["included"]).items()}
+    all_included = [s for done in runs for s in done["included"]]
+    counts_layer = _counts_layer_note(ambient, fallbacks, all_included)
     checkpoints: dict[str, dict[str, Any]] = {}
     first = None
     for i, done in enumerate(runs):
@@ -732,7 +769,10 @@ def run_cellqc(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
             "ambient_method": ambient,
             "libraries": done["included"],
         }
-        adata.uns["counts_layer"] = counts_layer
+        fell = {s: fallbacks[s] for s in done["included"] if s in fallbacks}
+        if fell:
+            adata.uns["cellqc"]["ambient_fallback"] = fell
+        adata.uns["counts_layer"] = _counts_layer_note(ambient, fallbacks, done["included"])
         _plain_strings(adata)  # HVG / plotting may have added text columns
         name = "adata_qc.h5ad" if i == 0 else f"adata_qc.{done['species']}.h5ad"
         adata.write(work / name)
@@ -816,7 +856,11 @@ def run_cellqc(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
                 "set by the caller" if args.get("nreaction") else "default 1 (not measured; confirm)",
             ],
         },
-        "ambient": {"applied": ambient, "compared": comparer or "none"},
+        "ambient": {
+            "applied": "none" if all_included and len(fallbacks) == len(all_included) else ambient,
+            "compared": comparer or "none",
+            **({"requested": ambient, "fallback": fallbacks} if fallbacks else {}),
+        },
         "doublets": {"decider": decider, "callers": ["doubletfinder", "scdblfinder"], "removed_upstream": True},
         "warnings": warnings,
         "notes": notes,

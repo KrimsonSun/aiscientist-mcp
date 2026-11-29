@@ -8,14 +8,6 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 
 ### Fixed
 
-- retigene-rag 0.0.5: a Roman numeral is never taken as a previous symbol or an alias of a gene
-  (RCHENLAB/AiScientist #152, item 4). HGNC lists 21 such names (`II`: GCNT2, `CI`: NDUFB6, `VIII`: COX8A).
-  The scan used to file "patient II-2" and "COX II" under GCNT2, which had 19 sentences in the held-out sheet
-  and none that names it. An approved symbol that reads as a numeral is kept (DCC, DCX). `get_gene` does not
-  resolve a numeral.
-- retigene-rag 0.0.5: `FH` is not taken as the gene in a paper that names CFH, factor H or FHL-1, where it is
-  the protein of CFH (PMID 30905644 in the held-out sheet). In any other paper FH, fumarate hydratase, is a
-  gene as before.
 - retigene-rag 0.0.2: the two readings of a gene are paired by sentence number. When one batch of one
   reading had no readable reply, that reading used to be shorter than the other, and the merge by position
   compared the wrong sentences or stopped with an index error. A sentence only one reading has is kept
@@ -34,20 +26,8 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
   analysis of the run handed off, as `work/<name>` already did. `run_de` with
   `input: adata_annotated.h5ad` used to answer "matches no .h5ad file in this run".
 
-### Changed
-
-- retigene-rag 0.0.5: every curation reads the four phrases of the reworded question ("one copy is lost",
-  "loss of one copy", "single functional copy", "heterozygous loss") with the dosage wording, whatever
-  terms the caller gives. With "haploinsufficien" alone, 7 of the 100 held-out genes were never read. On
-  RetiGene the phrases add 35 sentences and 30 genes (474 to 509 sentences, 301 to 331 genes in 0.0.2).
-  `requests.csv` lists each phrase with what it found. The phrases are part of the rules digest, so a kept
-  curation gets a new id and is made again, from the cached replies for the genes whose sentences did not
-  change. The grading rules are unchanged (revision 17).
-
 ### Added
 
-- retigene-rag 0.0.5: `found.genes_named_nearby_only` in the answer of `submit_curation` (with
-  `estimate_only` too): the genes that no sentence of their own names, only a neighbouring one.
 - `retigene-rag` 0.0.1: questions about the RetiGene papers (RCHENLAB/AiScientist #95). Search tools for an
   agent: keyword search over every sentence (`search_sentences`), chunk co-embedding search with an optional
   keyword filter (`search_passages`) and `read_passage`. The corpus-wide curation of haploinsufficient genes
@@ -74,6 +54,45 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
   pushes the image and publishes a GitHub release.
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
+
+## cellqc 0.0.6 - 2026-11-29
+
+### Fixed
+
+- cellqc 0.0.6: a library whose ambient method failed is described as holding the uncorrected Cell Ranger
+  counts. CellQC falls back to them when SoupX fails (`qc_status.csv`: `ambient`, `fallback`), but
+  `counts_layer` in the result and the checkpoint still said "ambient-corrected integer UMI counts from CellQC
+  (soupx)", and `ambient.applied` still said `soupx`. Both now follow what each library got:
+  `ambient.applied` is `none` when every library fell back, and `ambient.fallback` names each library that did,
+  with the reason (also in the checkpoint's `uns["cellqc"]["ambient_fallback"]`).
+
+## retigene-rag 0.0.5 - 2026-11-29
+
+### Fixed
+
+- retigene-rag 0.0.5: a Roman numeral is never taken as a previous symbol or an alias of a gene
+  (RCHENLAB/AiScientist #152, item 4). HGNC lists 21 such names (`II`: GCNT2, `CI`: NDUFB6, `VIII`: COX8A).
+  The scan used to file "patient II-2" and "COX II" under GCNT2, which had 19 sentences in the held-out sheet
+  and none that names it. An approved symbol that reads as a numeral is kept (DCC, DCX). `get_gene` does not
+  resolve a numeral.
+- retigene-rag 0.0.5: `FH` is not taken as the gene in a paper that names CFH, factor H or FHL-1, where it is
+  the protein of CFH (PMID 30905644 in the held-out sheet). In any other paper FH, fumarate hydratase, is a
+  gene as before.
+
+### Changed
+
+- retigene-rag 0.0.5: every curation reads the four phrases of the reworded question ("one copy is lost",
+  "loss of one copy", "single functional copy", "heterozygous loss") with the dosage wording, whatever
+  terms the caller gives. With "haploinsufficien" alone, 7 of the 100 held-out genes were never read. On
+  RetiGene the phrases add 35 sentences and 30 genes (474 to 509 sentences, 301 to 331 genes in 0.0.2).
+  `requests.csv` lists each phrase with what it found. The phrases are part of the rules digest, so a kept
+  curation gets a new id and is made again, from the cached replies for the genes whose sentences did not
+  change. The grading rules are unchanged (revision 17).
+
+### Added
+
+- retigene-rag 0.0.5: `found.genes_named_nearby_only` in the answer of `submit_curation` (with
+  `estimate_only` too): the genes that no sentence of their own names, only a neighbouring one.
 
 ## retigene-rag 0.0.4 - 2026-11-21
 

@@ -85,6 +85,51 @@ def test_cellqc_end_to_end_with_a_fake_pipeline(tmp_path, delivery, fake_cellqc)
         assert lib["median_pct_mt"] == 1.2
 
 
+def test_a_library_whose_ambient_step_fell_back_is_described_as_uncorrected(
+    tmp_path, delivery, fake_cellqc, monkeypatch
+):
+    """Staging run c2188e39224b: SoupX failed on its one library and CellQC kept the uncorrected
+    counts, yet the result said "ambient-corrected integer UMI counts from CellQC (soupx)"."""
+    pytest.importorskip("scanpy")
+    import anndata as ad
+    from aiscientist_mcp.cellqc.core import run_cellqc
+
+    monkeypatch.setenv("FAKE_CELLQC_AMBIENT_FALLBACK", "S2")
+    ws = tmp_path / "run"
+    out = run_cellqc({}, _ctx(ws, delivery))
+    assert out["status"] == "ok", out
+    # The words before the first ':' are what a one-line summary shows.
+    assert out["counts_layer"].split(":")[0] == (
+        "integer UMI counts of the cells that passed CellQC, ambient-corrected (soupx) for S1 "
+        "but NOT for S2, which kept the uncorrected Cell Ranger counts"
+    )
+    assert out["ambient"] == {
+        "applied": "soupx",
+        "compared": "decontx",
+        "requested": "soupx",
+        "fallback": {"S2": "soupx failed (subscript out of bounds)"},
+    }
+    adata = ad.read_h5ad(ws / "work" / "adata_qc.h5ad")
+    assert adata.uns["counts_layer"] == out["counts_layer"]
+    assert dict(adata.uns["cellqc"]["ambient_fallback"]) == {"S2": "soupx failed (subscript out of bounds)"}
+
+
+def test_when_every_library_fell_back_no_ambient_correction_was_applied(tmp_path, delivery, fake_cellqc, monkeypatch):
+    pytest.importorskip("scanpy")
+    import anndata as ad
+    from aiscientist_mcp.cellqc.core import run_cellqc
+
+    monkeypatch.setenv("FAKE_CELLQC_AMBIENT_FALLBACK", "S1,S2")
+    ws = tmp_path / "run"
+    out = run_cellqc({}, _ctx(ws, delivery))
+    assert out["counts_layer"].split(":")[0] == (
+        "integer UMI counts of the cells that passed CellQC, NOT ambient-corrected"
+    )
+    assert "already been subtracted" not in out["counts_layer"]
+    assert out["ambient"]["applied"] == "none" and out["ambient"]["requested"] == "soupx"
+    assert ad.read_h5ad(ws / "work" / "adata_qc.h5ad").uns["counts_layer"] == out["counts_layer"]
+
+
 def test_the_whole_cellqc_result_directory_is_handed_on(tmp_path, delivery, fake_cellqc):
     """The bundle used to get seven hand-picked files under ``cellqc/`` (filed under ``extra/`` at
     publish): no per-library matrix, no obs/var tables, no slide source."""

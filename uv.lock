@@ -151,7 +151,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "aiscientist-mcp-cellqc"
-version = "0.0.5"
+version = "0.0.6"
 source = { editable = "packages/cellqc" }
 dependencies = [
     { name = "aiscientist-mcp-common" },

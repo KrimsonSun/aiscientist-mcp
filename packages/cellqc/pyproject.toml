@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiscientist-mcp-cellqc"
-version = "0.0.5"
+version = "0.0.6"
 description = "CellQC quality control for Cell Ranger deliveries with ambient correction and doublet removal"
 requires-python = ">=3.12,<3.14"
 license = "MIT"

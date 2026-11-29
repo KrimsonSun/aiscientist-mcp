@@ -30,6 +30,7 @@ res.mkdir(parents=True, exist_ok=True)
 import anndata as ad, numpy as np, pandas as pd
 genes = ["mt-Co1", "mt-Nd1"] + [f"Gene{{i}}" for i in range(58)]
 rows, man, st = [], [], []
+fell = set(filter(None, os.environ.get("FAKE_CELLQC_AMBIENT_FALLBACK", "").split(",")))
 for k, s in enumerate(samples):
     rng = np.random.default_rng(k)
     n = 40 + 10 * k
@@ -48,6 +49,9 @@ for k, s in enumerate(samples):
     man.append({{"sample": s["sample"], "included": "True", "ncell": n, "reason": "", "fallback": ""}})
     st.append({{"sample": s["sample"], "step": "nuclear_fraction", "status": "skipped",
                 "message": "no BAM"}})
+    if s["sample"] in fell:
+        st.append({{"sample": s["sample"], "step": "ambient", "status": "fallback",
+                    "message": "soupx failed (subscript out of bounds); uncorrected Cell Ranger counts used"}})
     rows.append({{"sampleid": s["sample"], "filter_ncell_before": 100, "filter_ncell_after": 80,
                  "doublet_ncell_after": n, "frac_retained": 0.4 if k == 0 else 0.9,
                  "filter_fail_mincount_only": 5, "filter_fail_minfeature_only": 3,

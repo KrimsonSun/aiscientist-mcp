@@ -156,7 +156,8 @@ def _summary(d, state: dict) -> dict:
     if out["state"] == "COMPLETED" and cur.is_file():
         c = json.loads(cur.read_text(encoding="utf-8"))
         out |= {k: c[k] for k in ("question", "grades", "genes_A", "genes_B", "unresolved", "index", "models", "total")}
-        out["found"] = {k: c["found"][k] for k in ("sentences", "papers", "genes")}
+        keys = ("sentences", "papers", "genes", "genes_named_nearby_only")  # the last since 0.0.5
+        out["found"] = {k: c["found"][k] for k in keys if k in c["found"]}
         out["terms"] = c["terms"]
         out["files"] = {"genes": str(d / "genes.csv"), "sentences": str(d / "sentences.csv")}
     elif out["state"] in ("PENDING", "RUNNING"):

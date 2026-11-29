@@ -107,6 +107,22 @@ NOT_GENES_HERE = frozenset(
 )
 
 
+# A Roman numeral is a patient, a type or a complex in these papers ("patient II-2", "type II", "COX II"),
+# and HGNC lists some as a previous symbol or alias (II: GCNT2; CI: NDUFB6; VIII: COX8A). Such a name is never
+# taken as a gene. An approved symbol that also reads as a numeral is kept (DCC, DCX, MCC, MLX, MMD).
+_ROMAN = re.compile(r"(?=[IVXLCDM])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+
+# A symbol that papers also write for the protein of another gene. FH is fumarate hydratase, and in a paper on
+# complement factor H "FH" is the protein of CFH. In a paper that names the other gene in one of these ways,
+# the symbol is not taken as its gene.
+OTHER_GENE_PROTEIN = {"FH": re.compile(r"\bCFH\b|\bFHL-?1\b|\b[Ff]actor[\s-]+H\b")}
+
+
+def is_roman(token: str) -> bool:
+    """Written as a Roman numeral (II, III, IV, ... in capitals)."""
+    return bool(_ROMAN.fullmatch(str(token)))
+
+
 def gene_symbols(text: str) -> list[str]:
     """Tokens of ``text`` written like gene symbols (RPGR, PRPF31), in order, without repeats."""
     seen: dict[str, None] = {}
@@ -118,7 +134,9 @@ def gene_symbols(text: str) -> list[str]:
 
 def is_gene(token: str, known: frozenset[str] | None = None) -> bool:
     """Written like a gene symbol, not one of this field's abbreviations, and (with an HGNC table) an
-    approved, previous or alias symbol."""
+    approved, previous or alias symbol. A Roman numeral is a gene only as an approved symbol of that table."""
+    if known is None and is_roman(token) and set(token) <= set("IVX"):
+        return False  # without a table, II, III, IV, ... are still not genes
     return gene_symbols(token) == [token] and token not in NOT_GENES_HERE and (known is None or token in known)
 
 
@@ -134,7 +152,8 @@ def known_gene_symbols(path: Path | None) -> frozenset[str] | None:
     with Path(path).open(encoding="utf-8", newline="") as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
             for col in ("symbol", "alias_symbol", "prev_symbol"):
-                out.update(a.strip().strip('"') for a in str(r.get(col) or "").split("|") if a.strip())
+                names = (a.strip().strip('"') for a in str(r.get(col) or "").split("|") if a.strip())
+                out.update(a for a in names if col == "symbol" or not is_roman(a.upper()))
     return frozenset(out)
 
 
@@ -160,7 +179,7 @@ class Hgnc:
                 for col in ("alias_symbol", "prev_symbol"):
                     for a in str(r.get(col) or "").split("|"):
                         a = a.strip().strip('"')
-                        if a:
+                        if a and not is_roman(a.upper()):
                             self.alias.setdefault(a.upper(), set()).add(sym)
         self.loaded = True
 
@@ -290,6 +309,18 @@ DOSAGE_WORDING = re.compile(
     re.I,
 )
 DOSAGE_TERM = Term("dosage wording", "pattern", DOSAGE_WORDING.pattern, source="floor")
+# Phrases a reworded question uses for the same mechanism (RCHENLAB/AiScientist #99, the reworded question),
+# read by every curation as words: endings and hyphen or space variants are allowed. "heterozygous loss" also
+# finds "heterozygous loss-of-function variants", which the pattern above does not.
+DOSAGE_PHRASES = ("one copy is lost", "loss of one copy", "single functional copy", "heterozygous loss")
+
+
+def floor_terms() -> list[Term]:
+    """The terms every curation reads, whatever the caller gives: the dosage wording, then the phrases."""
+    return [
+        Term(DOSAGE_TERM.text, DOSAGE_TERM.kind, DOSAGE_TERM.pattern, source="floor"),
+        *(Term(p, "word", source="floor") for p in DOSAGE_PHRASES),
+    ]
 
 
 # ---- the sentence scan -----------------------------------------------------------------------------
@@ -353,7 +384,33 @@ def scan(sentences: list[dict[str, Any]], terms: list[Term], index: TextIndex,
                                chunk=int(s.get("chunk") or 0), sent=int(s.get("sent") or 0),
                                page=int(s.get("page") or 0), text=text, prev=prev, next=nxt, terms=where[i],
                                genes=genes, near_genes=near))  # fmt: skip
+    for symbol, pmids in papers_of_other_gene(sentences, out).items():
+        for h in out:
+            if h.pmid in pmids:
+                h.genes = [g for g in h.genes if g != symbol]
+                h.near_genes = [g for g in h.near_genes if g != symbol]
     return out
+
+
+def papers_of_other_gene(sentences: list[dict[str, Any]], hits: list[SentenceHit]) -> dict[str, set[str]]:
+    """``symbol -> PMIDs`` of the papers in which a symbol of ``OTHER_GENE_PROTEIN`` is another gene's protein:
+    the papers of ``hits`` that name the symbol and, in any of their sentences, the other gene."""
+    out: dict[str, set[str]] = {}
+    for symbol, other in OTHER_GENE_PROTEIN.items():
+        named = {h.pmid for h in hits if symbol in h.genes or symbol in h.near_genes}
+        if named:
+            out[symbol] = {
+                str(s.get("pmid") or "")
+                for s in sentences
+                if str(s.get("pmid") or "") in named and other.search(fold(str(s.get("text") or "")))
+            }
+    return out
+
+
+def named_in_own_sentence(merged: dict[str, list[SentenceHit]], hgnc: Hgnc) -> dict[str, bool]:
+    """``gene -> whether one of its sentences names it`` by symbol or by another HGNC name. False: every
+    sentence filed under the gene names it only in a neighbouring sentence."""
+    return {gene: any(hgnc.norm(g)[0] == gene for h in hits for g in h.genes) for gene, hits in merged.items()}
 
 
 def group_by_gene(hits: list[SentenceHit]) -> dict[str, list[SentenceHit]]:

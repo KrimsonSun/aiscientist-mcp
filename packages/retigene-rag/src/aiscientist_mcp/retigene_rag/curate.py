@@ -51,6 +51,7 @@ def rules_digest() -> str:
         PROPERTY,
         str(RULES_REVISION),
         C.DOSAGE_WORDING.pattern,
+        *C.DOSAGE_PHRASES,
         *grading.fingerprint_parts(),
         ",".join(GENE_COLUMNS),
         ",".join(SENTENCE_COLUMNS),
@@ -101,14 +102,18 @@ class Loaded:
 
 def find(loaded: Loaded, agent_terms: list[str]) -> tuple[list[C.Term], dict[str, list[C.SentenceHit]], dict]:
     """The terms (the floor first), the sentences grouped by approved symbol, and what the search found."""
-    terms = [C.Term(C.DOSAGE_TERM.text, C.DOSAGE_TERM.kind, C.DOSAGE_TERM.pattern, source="floor")]
-    terms += [t for t in C.parse_terms(agent_terms, "agent", loaded.known) if t.kind != "gene"][:MAX_TERMS]
+    terms = C.floor_terms()
+    floor = {t.text.lower() for t in terms}
+    terms += [t for t in C.parse_terms(agent_terms, "agent", loaded.known)
+              if t.kind != "gene" and t.text.lower() not in floor][:MAX_TERMS]  # fmt: skip
     hits = C.scan(loaded.sentences, terms, loaded.text_index, loaded.known)
     groups = C.group_by_gene(hits)
     merged, status = C.merge_spellings(groups, loaded.hgnc)
     found = {"sentences": len(hits), "papers": len({h.pmid for h in hits}),
              "names": len([g for g in groups if g]), "genes": len(merged),
              "sentences_without_gene": len(groups.get("", [])),
+             "genes_named_nearby_only": sum(1 for named in C.named_in_own_sentence(merged, loaded.hgnc).values()
+                                            if not named),
              "skipped_names": sorted(r for r, s in status.items() if s in ("unknown", "missing") or
                                      s.startswith("ambiguous"))}  # fmt: skip
     return terms, groups, found | {"merged": merged}

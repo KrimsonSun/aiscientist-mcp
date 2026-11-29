@@ -65,8 +65,11 @@ B. The corpus tools were not run on the RetiGene index for this, only on the tes
 sentence grading of #99 (Ziyao Ma, rules revision 17):
 
 1. Every sentence that states a dosage mechanism in words (haploinsufficiency, gene dosage, one functional
-   copy, loss of one allele, ...) or holds one of the agent's terms, every hit taken, grouped by the gene
-   named in the sentence or next to it (HGNC symbols and aliases). On RetiGene: 474 sentences, 301 genes.
+   copy, loss of one allele, ...), holds one of the four phrases of the reworded question ("one copy is
+   lost", "loss of one copy", "single functional copy", "heterozygous loss") or holds one of the agent's
+   terms, every hit taken, grouped by the gene named in the sentence or next to it (HGNC symbols and
+   aliases). On RetiGene, 0.0.2 read 474 sentences from 301 genes without the phrases and 509 from 331 with
+   them.
 2. The check model reads each gene's sentences twice against closed questions (is it a dosage claim, is the
    claim hedged, is it about this gene's own dosage, which mechanism, which phenotype, is it the paper's own
    finding or a reference entry), and the readings are merged field by field.
@@ -78,11 +81,31 @@ sentence grading of #99 (Ziyao Ma, rules revision 17):
    meets the A conditions, and a contradiction, a hedged primary conclusion, a milder-phenotype statement or
    a non-ocular phenotype lowers it.
 
+**Which names are genes.** A name in a sentence is a gene when HGNC lists it as an approved symbol, a
+previous symbol or an alias of one gene, and it is not an abbreviation of this field (ERG, RPE, OCT, ...).
+Two more rules keep a sentence from a gene it is not about (RCHENLAB/AiScientist #152, item 4):
+
+- *A Roman numeral is never a previous symbol or an alias.* HGNC lists 21 such names: `II` is GCNT2, `CI`
+  NDUFB6, `VIII` COX8A, `DI` SLC4A1, `MI` MITF. In the papers they are a patient (II-2), a type (type II) or
+  a confidence interval. An approved symbol that reads as a numeral stays a gene (DCC, DCX, MCC, MLX, MMD).
+  `get_gene` does not resolve a numeral either.
+- *FH is not taken as a gene in a paper on complement factor H.* FH is fumarate hydratase. In a paper that
+  names CFH, factor H or FHL-1, "FH" is the protein of CFH, and its sentences stay under the genes they
+  name otherwise. In any other paper FH is a gene.
+
+A sentence is also filed under a gene that only a neighbouring sentence names, which is how "This results in
+haploinsufficiency." reaches the gene of its paragraph. `found.genes_named_nearby_only` in the answer of
+`submit_curation` counts the genes that no sentence of their own names; `estimate_only` gives it with no
+model call. In the 8 acceptance runs of #99 that was 143 of 300 genes (158 of 330 with the phrases).
+
 A curation is kept under an id made of its terms, the rules, the models and the index fingerprint, and
 asking again reuses it. Every model reply is cached (`RETIGENE_CACHE`), so a rerun, a reworded question with
 the same sentences, or a corpus update reads only what changed.
 
-The id also holds the server's minor version (`0.0`), so 0.0.4 reuses curations made by 0.0.2 and 0.0.3.
+The id also holds the server's minor version (`0.0`), so a patch release reuses the curations of the
+releases before it when the rules are the same. The phrases every curation reads are part of the rules:
+0.0.5 added them, so it makes a curation of 0.0.2 to 0.0.4 again under a new id. Only the genes whose
+sentences changed are read again; the others come from the cached replies.
 Within one minor version, a curation made before a change to the readings is rerun. Version 0.0.2 changed
 how a gene's two readings are merged, so 0.0.1 curations need to be rerun because
 the kept tables do not show every case that the change affects. `submit_curation` runs such a curation
@@ -153,7 +176,13 @@ load and the curation. Input tokens include the cached system prompts (about thr
   with or without them, and "one copy" adds 43 for the reworded one.
 - **B genes.** All 7 were kept apart in every run, graded B, except RP1 graded N once.
 - **A genes outside the reference.** ABCA4 and FSCN2 in every run; CLN8 and FH (the CFH protein, factor H,
-  read as a gene) in some. They are not in the curator's 24 and have not been checked by a curator.
+  read as a gene) in some. They are not in the curator's 24 and have not been checked by a curator. Since
+  0.0.5 the scan no longer takes FH as a gene in those papers.
+- **Since 0.0.5** every curation reads the four phrases, so the first question reads what the reworded one
+  did. Of the four, only "heterozygous loss" adds sentences on RetiGene (35; "one copy is lost" matches
+  none, and the dosage wording already holds the other two). In 8 runs of 0.0.2 with the phrases as terms,
+  a curation took 155-165 s, 780-788 calls and $0.32-0.33. The two name rules of 0.0.5 were not run on the
+  RetiGene index: this table is from before them.
 - **Reuse.** The same curation asked again answers at once from the kept result. With `rerun=true` and the
   reply cache it takes 17 s and no model call, with an identical gene table.
 - **Estimate.** `estimate_only` gave $0.25-0.40, 678-753 calls and 2.1-3.8 min for the first question.
@@ -162,4 +191,4 @@ load and the curation. Input tokens include the cached system prompts (about thr
   `search_passages` 15 s per call (most of it the corpus and model load), and its query vectors equal the
   stored chunk vectors (cosine 1.000000 on 8 passages).
 
-The offline tests use a stand-in model and embedder (`offline-test`): 33 tests, about 10 s.
+The offline tests use a stand-in model and embedder (`offline-test`): 36 tests, about 10 s.

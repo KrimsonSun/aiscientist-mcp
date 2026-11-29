@@ -1,7 +1,8 @@
 """The corpus-wide curation of one gene property: the job behind ``submit_curation``.
 
 1. Every sentence of the corpus that states the property in words (the rules' own wording, always) or
-   holds one of the agent's terms, every hit taken, grouped by the gene named in it or next to it.
+   holds one of the agent's terms, every hit taken, grouped by the gene named in it, or next to it when it
+   names none.
 2. ``grading.grade_genes``: the check model reads each gene's sentences twice against the rules, the
    review model grades the genes with a claim A / B / N by the curator's definitions, and the code
    bounds the grade on verified quotes.
@@ -52,6 +53,7 @@ def rules_digest() -> str:
         str(RULES_REVISION),
         C.DOSAGE_WORDING.pattern,
         *C.DOSAGE_PHRASES,
+        f"scan {C.SCAN_REVISION}",
         *grading.fingerprint_parts(),
         ",".join(GENE_COLUMNS),
         ",".join(SENTENCE_COLUMNS),
@@ -106,7 +108,7 @@ def find(loaded: Loaded, agent_terms: list[str]) -> tuple[list[C.Term], dict[str
     floor = {t.text.lower() for t in terms}
     terms += [t for t in C.parse_terms(agent_terms, "agent", loaded.known)
               if t.kind != "gene" and t.text.lower() not in floor][:MAX_TERMS]  # fmt: skip
-    hits = C.scan(loaded.sentences, terms, loaded.text_index, loaded.known)
+    hits = C.scan(loaded.sentences, terms, loaded.text_index, loaded.known, loaded.hgnc)
     groups = C.group_by_gene(hits)
     merged, status = C.merge_spellings(groups, loaded.hgnc)
     found = {"sentences": len(hits), "papers": len({h.pmid for h in hits}),

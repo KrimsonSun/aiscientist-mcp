@@ -424,8 +424,8 @@ def submit_curation(question: str, terms: list[str] | None = None, estimate_only
                     max_cost_usd: float = 5.0, rerun: bool = False) -> dict[str, Any]:  # fmt: skip
     """The corpus-wide curation of haploinsufficient genes. Reads EVERY sentence of the corpus that states a
     dosage mechanism in words (haploinsufficiency, one functional copy, reduced dosage, ...) or holds one of
-    `terms` (the words you searched with search_sentences), groups them by the gene named in or next to each
-    sentence, and grades each gene from its own sentences by the curator's rules: A, the authors state
+    `terms` (the words you searched with search_sentences), groups them by the gene named in each sentence
+    (or next to it, when it names none), and grades each gene from its own sentences by the curator's rules: A, the authors state
     without a hedge that loss of one copy causes a retinal or ocular disease, or a syndrome with one; B,
     hedged, contested by another paper, or one of several mechanisms; N, not supported. A cheap model reads
     each gene's sentences twice, a review model grades the genes with a claim, and the code checks every

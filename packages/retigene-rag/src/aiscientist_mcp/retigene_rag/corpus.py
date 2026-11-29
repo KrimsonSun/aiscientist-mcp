@@ -3,7 +3,8 @@
 The unit of a scan for "every gene with property P" is the sentence. The corpus' sentence table
 (``mechanism_cache/sentences.jsonl``: sid ``pmid:chunk:sent``, page, text, and the sentence before and
 after it) is searched for the property's words, every hit is taken, and the hits are grouped by the gene
-named in the sentence or next to it, so that one gene is graded from everything the corpus says about it.
+named in the sentence, or next to it when the sentence names none, so that one gene is graded from
+everything the corpus says about it.
 On the RetiGene haploinsufficiency question this is 470 sentences naming about 300 genes, ~48k tokens,
 instead of ~1,550 passage reads.
 
@@ -97,12 +98,13 @@ _NOT_GENES = frozenset(
     ]
 )
 # Upper-case abbreviations of this field that are not genes in its papers, though some are HGNC symbols
-# (ERG: electroretinogram; RPE: retinal pigment epithelium; OCT: optical coherence tomography).
+# (ERG: electroretinogram; RPE: retinal pigment epithelium; OCT: optical coherence tomography) or aliases
+# (HSF: the Human Splicing Finder, and an alias of IL6).
 NOT_GENES_HERE = frozenset(
     """
     ERG EOG RPE OCT FAF AMD LCA RP CSNB CRD ADRP ARRP XLRP BCVA VA IOP ONL OPL INL IPL GCL RNFL ELM EZ IZ
     ISCEV ETDRS ROP FEVR CNV SNV WES WGS NGS PCR AAV CRISPR MRI CT ICG FA ERM CME MD BEST STGD PDE ISS
-    OMIM HGMD ACMG LOF GOF NMD DN AD AR XL WT KO
+    OMIM HGMD ACMG LOF GOF NMD DN AD AR XL WT KO HSF
     """.split()  # noqa: SIM905
 )
 
@@ -313,6 +315,9 @@ DOSAGE_TERM = Term("dosage wording", "pattern", DOSAGE_WORDING.pattern, source="
 # read by every curation as words: endings and hyphen or space variants are allowed. "heterozygous loss" also
 # finds "heterozygous loss-of-function variants", which the pattern above does not.
 DOSAGE_PHRASES = ("one copy is lost", "loss of one copy", "single functional copy", "heterozygous loss")
+# Which sentences the scan files under a gene. Raise it when that changes, so that a kept curation is made
+# again. 2: a neighbour's gene only for a sentence that names no gene itself (retigene-rag 0.0.6).
+SCAN_REVISION = 2
 
 
 def floor_terms() -> list[Term]:
@@ -330,7 +335,8 @@ def floor_terms() -> list[Term]:
 class SentenceHit:
     """One matching sentence with its place in the corpus, the terms that matched it and the genes it
     names. ``near_genes`` are named only by its neighbours in the same chunk, which is how "This results
-    in haploinsufficiency." is attributed to the gene the paragraph is about."""
+    in haploinsufficiency." is attributed to the gene the paragraph is about. A sentence that names a gene
+    itself has none: it is about the genes it names."""
 
     sid: str
     pmid: str
@@ -365,8 +371,11 @@ def read_sentences(path: Path) -> list[dict[str, Any]]:
 
 
 def scan(sentences: list[dict[str, Any]], terms: list[Term], index: TextIndex,
-         known: frozenset[str] | None = None) -> list[SentenceHit]:  # fmt: skip
-    """Every sentence that holds a term, in corpus order, with the genes it or its neighbours name. No cap
+         known: frozenset[str] | None = None, hgnc: Hgnc | None = None) -> list[SentenceHit]:  # fmt: skip
+    """Every sentence that holds a term, in corpus order, with the genes it names. A sentence that names no
+    gene takes the genes its neighbours name ("This results in haploinsufficiency."); one that names a gene
+    does not, so a sentence about RAX2 is not filed under the RAX of the sentence before. With ``hgnc``, a
+    name that is no single gene there (unknown, or an alias of several) does not count as naming one. No cap
     and no top-k: this is the scan's recall floor. Each term's ``n_sentences`` is filled in."""
     where: dict[int, list[str]] = {}
     for t in terms:
@@ -389,7 +398,16 @@ def scan(sentences: list[dict[str, Any]], terms: list[Term], index: TextIndex,
             if h.pmid in pmids:
                 h.genes = [g for g in h.genes if g != symbol]
                 h.near_genes = [g for g in h.near_genes if g != symbol]
+    for h in out:
+        if any(names_one_gene(g, hgnc) for g in h.genes):
+            h.near_genes = []
     return out
+
+
+def names_one_gene(name: str, hgnc: Hgnc | None) -> bool:
+    """Whether a name written in a sentence is one gene: an approved symbol, or a previous symbol or alias
+    of one gene only. Without an HGNC table every name counts."""
+    return hgnc is None or not hgnc.loaded or hgnc.norm(name)[1] in ("ok", "alias")
 
 
 def papers_of_other_gene(sentences: list[dict[str, Any]], hits: list[SentenceHit]) -> dict[str, set[str]]:

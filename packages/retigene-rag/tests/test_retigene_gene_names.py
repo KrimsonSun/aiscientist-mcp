@@ -40,9 +40,30 @@ PASSAGES = [
     ("703", 0, 1, "Haploinsufficiency of DCC causes congenital mirror movements."),
     # found by a phrase of the reworded question only
     ("704", 0, 3, "Heterozygous loss of TSC2 causes retinal hamartomas in this family."),
+    # a sentence that names its gene is not filed under the gene of the sentence before it
+    (
+        "705",
+        0,
+        2,
+        "RAX is expressed in the optic vesicle. The function of RAX2 appears to be sensitive to gene dosage.",
+    ),
+    # a sentence that names no gene (Frizzled-4 is the protein) keeps its neighbour's gene
+    ("706", 0, 3, "FZD4 variants were found in families with FEVR. Frizzled-4 haploinsufficiency causes the disease."),
+    # HSF, the Human Splicing Finder, is an alias of IL6
+    (
+        "707",
+        0,
+        4,
+        "TPP1 variants were screened in this cohort. Loss of one copy reduced the transcript by half. Splice "
+        "effects were predicted with HSF.",
+    ),
+    # PAP is an alias of two genes: it names no single gene, so the neighbour's gene stays
+    ("708", 0, 5, "LRP5 variants were found in two families. Haploinsufficiency was confirmed by PAP staining."),
 ]
 HGNC = [("FH", "", ""), ("CFH", "HF|FHL1", ""), ("GCNT2", "IGNT", "II"), ("SURF1", "", ""), ("NDUFB6", "CI|B17", ""),
-        ("PAX6", "AN2", ""), ("DCC", "", ""), ("TSC2", "", ""), ("COX8A", "VIII", "")]  # fmt: skip
+        ("PAX6", "AN2", ""), ("DCC", "", ""), ("TSC2", "", ""), ("COX8A", "VIII", ""), ("RAX", "", ""),
+        ("RAX2", "", ""), ("FZD4", "", ""), ("TPP1", "CLN2", ""), ("IL6", "HSF|BSF2", ""), ("LRP5", "", ""),
+        ("REG3A", "PAP", ""), ("PAPOLA", "PAP", "")]  # fmt: skip
 
 
 @pytest.fixture
@@ -96,8 +117,35 @@ def test_scan_files_no_sentence_under_a_numeral_or_another_genes_protein(loaded)
     # FH: not in the paper on complement factor H, whose sentence stays under CFH; still a gene in its own paper
     assert by_gene["FH"] == ["700:0:0", "700:0:1"]
     assert by_gene["CFH"] == ["30905644:0:1"]
-    # CFH is named next to its sentence, not in it; every other gene is named in a sentence of its own
-    assert found["genes_named_nearby_only"] == 1 and found["genes"] == len(by_gene) == 6
+    # CFH, FZD4, TPP1 and LRP5 are named next to their sentence, not in it
+    assert found["genes_named_nearby_only"] == 4 and found["genes"] == len(by_gene) == 10
+
+
+def test_a_neighbours_gene_only_for_a_sentence_that_names_no_gene(loaded, monkeypatch):
+    from aiscientist_mcp.retigene_rag import corpus as C
+    from aiscientist_mcp.retigene_rag import curate
+
+    _, _, found = curate.find(loaded, [])
+    by_gene = {g: sorted(h.sid for h in hits) for g, hits in found["merged"].items()}
+    assert by_gene["RAX2"] == ["705:0:1"] and "RAX" not in by_gene  # the sentence names RAX2, the gene it is about
+    assert by_gene["FZD4"] == ["706:0:1"]  # "Frizzled-4" is no gene name: the neighbour's FZD4 stays
+    assert by_gene["TPP1"] == ["707:0:1"]  # no gene in the sentence: the previous sentence's gene stays
+    assert by_gene["LRP5"] == ["708:0:1"]  # PAP is two genes in HGNC, so it names none
+    assert "REG3A" not in by_gene and "PAPOLA" not in by_gene
+    assert C.names_one_gene("CLN2", loaded.hgnc) and not C.names_one_gene("PAP", loaded.hgnc)
+    assert C.names_one_gene("anything", None)  # without a table every name counts
+    # the scan revision is part of the rules digest, so a curation kept before this rule is made again
+    before = curate.rules_digest()
+    monkeypatch.setattr(C, "SCAN_REVISION", C.SCAN_REVISION + 1)
+    assert curate.rules_digest() != before
+
+
+def test_hsf_is_the_splicing_finder_not_il6(loaded):
+    from aiscientist_mcp.retigene_rag import corpus as C
+    from aiscientist_mcp.retigene_rag import curate
+
+    assert not C.is_gene("HSF", loaded.known) and C.is_gene("IL6", loaded.known)
+    assert "IL6" not in curate.find(loaded, [])[2]["merged"]
 
 
 def test_the_reworded_phrases_are_read_by_every_curation(loaded):

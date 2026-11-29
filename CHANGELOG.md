@@ -55,6 +55,23 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## retigene-rag 0.0.6 - 2026-11-29
+
+### Fixed
+
+- retigene-rag 0.0.6: `HSF` is not taken as a gene. It is the Human Splicing Finder in these papers, and HGNC
+  lists it as an alias of IL6, which had one sentence from it (PMID 23418007).
+
+### Changed
+
+- retigene-rag 0.0.6: a sentence is filed under a neighbour's gene only when it names no gene itself
+  (RCHENLAB/AiScientist #152, item 4). Every sentence used to take the genes of the sentence before and
+  after it, so a sentence about RAX2 was also filed under RAX. In 8 runs of 0.0.2 on RetiGene, 160 to 162 of
+  331 genes were never named in their own quotes. A sentence that names no gene keeps its neighbours' genes
+  ("This results in haploinsufficiency.", or "Frizzled-4" for FZD4). A name that is no single gene in HGNC
+  does not count as naming one. The rules digest holds a scan revision, so a kept curation is made again.
+  The grading rules are unchanged (revision 17).
+
 ## cellqc 0.0.6 - 2026-11-29
 
 ### Fixed

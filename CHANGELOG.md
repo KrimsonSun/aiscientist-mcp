@@ -72,6 +72,17 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
   does not count as naming one. The rules digest holds a scan revision, so a kept curation is made again.
   The grading rules are unchanged (revision 17).
 
+## cellqc 0.0.7 - 2026-12-01
+
+### Changed
+
+- cellqc 0.0.7: each library's diagnostic plots are handed on under `figures/`, as
+  `<sample>_<n>_<plot>.png` in the order of CellQC's report: barcode rank, ambient RNA, the count and
+  feature violins before and after filtering, nuclear fraction, DoubletFinder's pANN and UMAP, and the
+  scDblFinder score. They used to stay in CellQC's working folders and inside `report.html`, so a chat
+  showed the QC violin alone (AiScientist production run 37bb1e961d3b, 2026-11-30). `figures` lists them
+  after the QC violin; a step that did not run (nuclear fraction without a BAM) has no plot.
+
 ## cellqc 0.0.6 - 2026-11-29
 
 ### Fixed

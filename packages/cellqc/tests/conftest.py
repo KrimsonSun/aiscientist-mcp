@@ -46,6 +46,12 @@ for k, s in enumerate(samples):
     var.to_csv(res / f"{{s['sample']}}_var.txt.gz", sep="\t")
     (res / f"{{s['sample']}}_doublet_summary.txt").write_text("doublets 4\n")
     (res / f"{{s['sample']}}_doublet_concordance.txt").write_text("kappa 0.1\n")
+    # Its diagnostic plots, where CellQC writes them (no BAM: no nuclear-fraction plot).
+    for step, plot in (("barcoderank", "barcoderank"), ("ambient", "ambient"), ("filterbycount", "violin_before"),
+                       ("filterbycount", "violin_after"), ("doubletfinder", "pANN"), ("doubletfinder", "umap"),
+                       ("scdblfinder", "score")):
+        (out / step).mkdir(parents=True, exist_ok=True)
+        (out / step / f"{{s['sample']}}_{{plot}}.png").write_bytes(b"\x89PNG " + plot.encode())
     man.append({{"sample": s["sample"], "included": "True", "ncell": n, "reason": "", "fallback": ""}})
     st.append({{"sample": s["sample"], "step": "nuclear_fraction", "status": "skipped",
                 "message": "no BAM"}})

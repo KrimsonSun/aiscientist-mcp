@@ -165,6 +165,33 @@ def test_the_whole_cellqc_result_directory_is_handed_on(tmp_path, delivery, fake
     assert out["cellqc_result"]["matrices"] == ["S1.h5ad"]
 
 
+def test_each_librarys_diagnostic_plots_are_handed_on_as_figures(tmp_path, delivery, fake_cellqc):
+    """CellQC's per-library plots used to stay in its working folders and inside report.html: the chat
+    showed only the QC violin (AiScientist production run 37bb1e961d3b, 2026-11-30)."""
+    pytest.importorskip("scanpy")
+    from aiscientist_mcp.cellqc.core import run_cellqc
+
+    ws = tmp_path / "run"
+    out = run_cellqc({"samples": ["S1"]}, _ctx(ws, delivery))
+    assert out["status"] == "ok", out
+    # in the order of CellQC's report; a step that did not run (nuclear fraction, no BAM) has none
+    assert out["figures"] == [
+        "figures/violin_cellqc_after_qc.png",
+        "figures/S1_1_barcoderank.png",
+        "figures/S1_2_ambient.png",
+        "figures/S1_3_violin_before.png",
+        "figures/S1_4_violin_after.png",
+        "figures/S1_6_pANN.png",
+        "figures/S1_7_umap.png",
+        "figures/S1_8_score.png",
+    ]
+    for rel in out["figures"][1:]:
+        assert (ws / "artifacts" / rel).read_bytes().startswith(b"\x89PNG")
+    assert (ws / "artifacts" / "figures" / "S1_2_ambient.png").read_bytes() == (
+        ws / "work" / "cellqc" / "out" / "ambient" / "S1_ambient.png"
+    ).read_bytes()
+
+
 def test_a_table_too_big_for_the_bundle_stays_with_the_complete_directory(tmp_path, delivery, fake_cellqc, monkeypatch):
     pytest.importorskip("scanpy")
     from aiscientist_mcp.cellqc import core as tool
@@ -248,7 +275,8 @@ def test_a_mixed_species_cohort_is_qcd_one_species_per_cellqc_run(tmp_path, deli
     assert [(r["sampleid"], r["species"]) for r in rows] == [("S1", "mouse"), ("S2", "human")]
     pointer = json.loads((ws / "artifacts" / "data" / "cellqc_result.json").read_text())
     assert pointer["libraries"] == ["S1", "S2"] and set(pointer["matrices"]) == {"S1.h5ad", "S2.h5ad"}
-    assert len(out["figures"]) == 2  # one QC violin per species
+    assert len([f for f in out["figures"] if "cellqc_after_qc" in f]) == 2  # one QC violin per species
+    assert {f.split("/")[1].split("_")[0] for f in out["figures"] if "cellqc_after_qc" not in f} == {"S1", "S2"}
     # Asking for one species' libraries is one run, as before.
     one = run_cellqc({"samples": ["S2"]}, _ctx(tmp_path / "run2", delivery))
     assert one["status"] == "ok" and one["assumptions"]["species"][0] == "human"

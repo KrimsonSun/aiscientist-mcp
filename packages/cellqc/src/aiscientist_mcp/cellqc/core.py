@@ -424,6 +424,38 @@ def _link_or_copy(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+# CellQC's diagnostic plots of each library, in the order its report shows them. CellQC writes them in
+# its working folders (out/<step>/<sample>_<plot>.png) and embeds them in report.html, so the chat
+# showed none of them and they were removed with the run's working folder. They are handed on under
+# figures/, numbered in that order: the chat shows them with the run's other plots.
+_DIAGNOSTIC_PLOTS = (
+    ("barcoderank", "barcoderank"),
+    ("ambient", "ambient"),
+    ("filterbycount", "violin_before"),
+    ("filterbycount", "violin_after"),
+    ("nuclear_fraction", "nf_umi"),
+    ("doubletfinder", "pANN"),
+    ("doubletfinder", "umap"),
+    ("scdblfinder", "score"),
+)
+
+
+def _diagnostic_figures(runs: list[dict[str, Any]], figs: Path) -> list[Path]:
+    """Copy each library's diagnostic plots from CellQC's working folders to ``figs``, as
+    ``<sample>_<n>_<plot>.png``; a library CellQC excluded keeps the plots of the steps it reached."""
+    copied: list[Path] = []
+    for done in runs:
+        out = done["result_dir"].parent
+        for lib in done["libs"]:
+            for n, (step, plot) in enumerate(_DIAGNOSTIC_PLOTS, 1):
+                src = out / step / f"{lib['sample']}_{plot}.png"
+                if src.is_file() and not src.is_symlink():
+                    dest = figs / f"{lib['sample']}_{n}_{plot}.png"
+                    shutil.copy2(src, dest)
+                    copied.append(dest)
+    return copied
+
+
 def _publish_result(
     result_dir: Path, workspace: Path, art: Path, included: list[str]
 ) -> tuple[list[str], dict[str, Any]]:
@@ -802,6 +834,7 @@ def run_cellqc(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
     if (result_dir / "metrics.csv").is_file():
         shutil.copy2(result_dir / "metrics.csv", tables / "cellqc_metrics.csv")
     figures = [_rel(art, p) for p in sorted(figs.glob("*cellqc_after_qc*.png"))]
+    figures += [_rel(art, p) for p in _diagnostic_figures(runs, figs)]
 
     lib_summaries = [lib for done in runs for lib in done["summaries"]]
     n_mt = [lib["n_mt_genes"] for lib in lib_summaries if lib["n_mt_genes"] is not None]

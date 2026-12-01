@@ -52,10 +52,10 @@
       "server": "cellqc",
       "category": "single-cell",
       "package": "aiscientist-mcp-cellqc",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "description": "CellQC quality control for Cell Ranger deliveries with ambient correction and doublet removal",
       "entry_point": "cellqc-mcp",
-      "image": "ghcr.io/lijinbio/mcp-cellqc:0.0.6",
+      "image": "ghcr.io/lijinbio/mcp-cellqc:0.0.7",
       "path": "packages/cellqc",
       "tools": [
         {

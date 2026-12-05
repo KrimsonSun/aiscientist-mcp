@@ -1,8 +1,9 @@
 """The agent's own reading of a curation's A genes (retigene-rag 0.0.8): verify_genes shows each gene's
-claims inside their passages, its RetiGene record and the corpus' counter-evidence; record_verdicts keeps the
+claims inside their passages (the claim sentence whole since 0.0.9), its RetiGene record and the corpus' counter-evidence; record_verdicts keeps the
 agent's verdicts, each checked verbatim; get_genes, evaluate and write_report give the grade after them."""
 
 import asyncio
+import json
 
 import pytest
 from aiscientist_mcp.retigene_rag import verify
@@ -60,6 +61,22 @@ def test_the_claim_the_grade_quotes_is_shown_first_and_the_others_by_id():
                                  {"id": "1:0:2", "pmid": "1"}] and p["claim_sentences"] == 4  # fmt: skip
 
 
+def test_the_claim_sentence_is_shown_whole_and_only_its_neighbours_are_cut():
+    # retigene-rag 0.0.9: on staging the PRPF4 and PRPH2 claims were cut at the words they rest on
+    # ("...like mutations of PRPF31, are…"), and the agent took both to B from other sentences.
+    long_claim = (
+        "In conclusion, GENEX " + "is a gene of the retina, " * 12 + "and haploinsufficiency of GENEX causes RP."
+    )
+    long_next = "Patients and controls " + "were recruited, " * 30
+    rows = [("1", "Background."), ("1", long_claim), ("1", long_next)]
+    r = SourceReader([{"sid": f"1:0:{k}", "pmid": "1", "text": t} for k, (_, t) in enumerate(rows)], {})
+    sents = [{"gene": "GENEX", "sentence_id": "1:0:1", "pmid": "1", "meets_a": "True"}]
+    p = verify.packet(r, {"gene": "GENEX", "grade": "A", "sentence_id": "1:0:1"}, sents, ["GENEX"], {})
+    claim, after = p["claims"][0]["passage"][1:]
+    assert claim["claim"] and claim["text"] == " ".join(long_claim.split()) and len(claim["text"]) > verify.MAX_CHARS
+    assert after["text"].endswith("…") and len(after["text"]) == verify.MAX_CHARS
+
+
 def test_pages_fit_the_budget_and_hold_one_gene_at_least():
     packets = [{"gene": f"G{i}", "text": "x" * 400} for i in range(5)]
     got, nxt = verify.page(packets, 0, budget=900)
@@ -67,6 +84,15 @@ def test_pages_fit_the_budget_and_hold_one_gene_at_least():
     got, nxt = verify.page(packets, 4, budget=900)
     assert [p["gene"] for p in got] == ["G4"] and nxt is None
     assert verify.page(packets, 0, budget=10)[0] == packets[:1]
+
+
+def test_pages_are_measured_as_the_bridge_sends_them():
+    # The bridge sends JSON with non-ASCII escaped ("ﬁ" -> "\\ufb01"): a page measured unescaped went over
+    # its 12,000 characters and lost its last gene on staging.
+    packets = [{"gene": f"G{i}", "text": "ﬁ" * 100} for i in range(3)]
+    assert len(json.dumps(packets[0], ensure_ascii=False)) < 150 < len(json.dumps(packets[0]))
+    got, nxt = verify.page(packets, 0, budget=1300)
+    assert [p["gene"] for p in got] == ["G0", "G1"] and nxt == 2
 
 
 def test_a_verdict_is_kept_only_when_it_holds():

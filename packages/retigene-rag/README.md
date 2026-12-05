@@ -104,7 +104,8 @@ sentence grading of #99 (Ziyao Ma, rules revision 17):
 
 **The agent reads the A genes itself** (`verify_genes`, `record_verdicts`). The curation is one fixed
 pipeline; after it the agent goes back to the papers. `verify_genes` gives each A gene, a page at a time:
-the sentence the grade quotes inside its passage (two sentences either side in its paper), the ids of the
+the sentence the grade quotes, whole, inside its passage (two sentences either side in its paper, each cut at
+240 characters), the ids of the
 gene's other claim sentences, which `read_passage` opens, RetiGene's record of the gene (status, inheritance
 per phenotype, named diseases, and the conflict when it lists the gene as recessive only or discarded), the
 corpus' counter-evidence (sentences stating the gene's inheritance as recessive or dominant, naming it or in

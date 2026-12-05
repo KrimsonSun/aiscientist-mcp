@@ -4,8 +4,8 @@ The curation reads each A once more inside its passage (``source_check``), with 
 The agent that asked for the curation read no passage at all: it restated ``get_genes``. Here the agent
 gets, per gene, what it needs to judge the grade itself:
 
-- the sentence the grade rests on inside its passage (the sentences around it in its paper), and the ids of
-  its other claim sentences, which ``read_passage`` opens;
+- the sentence the grade rests on, whole, inside its passage (the sentences around it in its paper, cut at
+  240 characters), and the ids of its other claim sentences, which ``read_passage`` opens;
 - RetiGene's record of the gene (status, inheritance per phenotype, named diseases);
 - the corpus' counter-evidence: recessive and dominant statements of the gene's inheritance, in sentences
   naming it and in papers whose title names it, counted and sampled (``SourceReader.inheritance``).
@@ -32,13 +32,16 @@ FILE = "verdicts.json"
 VERDICTS = {"confirmed": "", "downgrade_B": "B", "downgrade_N": "N"}  # verdict -> the grade it sets
 ORDER = {"A": 0, "B": 1, "N": 2, "unresolved": 3}
 # A page (its genes, and `how` on the first) stays under the AiScientist bridge's 12,000-character transport,
-# so 15 A genes take about five pages: the agent's step there has eight turns.
+# measured as the bridge measures it (JSON with non-ASCII characters escaped: "ﬁ" is six characters there), so
+# 15 A genes take about six pages. Measured unescaped, a page of 10,700 characters went over the transport,
+# its last gene was left out and shown again on the next page: seven pages on staging.
 PAGE_CHARS = 11_000
 CLAIMS = 1  # claim sentences shown inside their passage per gene (the one the grade quotes first)
 OTHER_CLAIMS = 3  # further claim sentences named by id, one per paper first
 BEFORE = AFTER = 2  # sentences of the same paper shown around a claim (read_passage shows more)
 EXAMPLES = 2  # counter-evidence sentences shown per kind
-MAX_CHARS = 240  # of one shown sentence
+MAX_CHARS = 240  # of one shown sentence around a claim, and of a counter-evidence example
+MAX_CLAIM = 1_200  # of the claim sentence itself: shown whole, so the words the grade rests on are never cut
 MAX_READING = 300  # of the curation's own reading
 MAX_REASON = 600
 MAX_VERDICTS = 200
@@ -169,8 +172,8 @@ def packet(reader: SourceReader, row: dict[str, Any], sentences: list[dict[str, 
         title = reader.titles.get(str(c.get("pmid")), "")
         shown.append({"pmid": str(c.get("pmid") or ""), "page": str(c.get("page") or ""), "title": _clip(title, 160),
                       "phenotype_as_read": c.get("phenotype") or "",
-                      "passage": [{"id": s, "text": _clip(t)} | ({"claim": True} if s == sid else {})
-                                  for s, t in passage]})  # fmt: skip
+                      "passage": [{"id": s, "text": _clip(t, MAX_CLAIM if s == sid else MAX_CHARS)}
+                                  | ({"claim": True} if s == sid else {}) for s, t in passage]})  # fmt: skip
     inh = reader.inheritance(names, prefer={c["pmid"] for c in shown}, limit=EXAMPLES)
     counter = {}
     for kind, _, _ in KINDS:
@@ -189,11 +192,11 @@ def packet(reader: SourceReader, row: dict[str, Any], sentences: list[dict[str, 
 def page(
     packets: list[dict[str, Any]], offset: int, budget: int = PAGE_CHARS
 ) -> tuple[list[dict[str, Any]], int | None]:
-    """The packets from ``offset`` that fit ``budget`` characters of JSON (at least one), and the next offset
-    (None after the last)."""
+    """The packets from ``offset`` that fit ``budget`` characters of JSON as the bridge sends it (non-ASCII
+    escaped; at least one packet), and the next offset (None after the last)."""
     out, size, i = [], 0, offset
     while i < len(packets):
-        n = len(json.dumps(packets[i], ensure_ascii=False))
+        n = len(json.dumps(packets[i]))
         if out and size + n > budget:
             break
         out.append(packets[i])

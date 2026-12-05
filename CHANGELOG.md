@@ -55,6 +55,19 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## retigene-rag 0.0.9 - Unreleased
+
+### Fixed
+
+- retigene-rag 0.0.9: `verify_genes` shows the claim sentence whole (up to 1,200 characters); only the
+  sentences around it are cut at 240. On the lab's index the claims of PRPF4 ("…like mutations of PRPF31,
+  are…") and PRPH2 ("…inherited in an autosomal dominant pattern, as …") were cut at the words they rest on,
+  and an agent took both, A genes of the curator reference, to B from other sentences.
+- retigene-rag 0.0.9: a `verify_genes` page is measured as the AiScientist bridge sends it (JSON with non-ASCII
+  characters escaped). Measured unescaped, a page of 10,700 characters went over the bridge's 12,000, its last
+  gene was left out and shown again on the next page: the 15 A genes took seven pages of the agent's eight
+  turns on staging.
+
 ## retigene-rag 0.0.8 - Unreleased
 
 ### Added

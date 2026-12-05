@@ -602,8 +602,8 @@ def _verify_context(cfg, d):
 @tool(server)
 def verify_genes(curation_id: str, grades: str = "A", genes: str = "", offset: int = 0) -> dict[str, Any]:
     """Read a completed curation's A genes in their papers yourself, a page at a time (call again with
-    offset=next_offset until it is null). Per gene: the sentence its grade rests on inside its passage (the
-    sentences around it in its paper; the claim is marked), the ids of its other claim sentences (other_claims:
+    offset=next_offset until it is null). Per gene: the sentence its grade rests on, whole, inside its passage
+    (the sentences around it in its paper; the claim is marked), the ids of its other claim sentences (other_claims:
     read_passage opens them), RetiGene's record of the gene (status,
     inheritance per phenotype, named diseases, and the conflict when it lists the gene as recessive only or
     discarded), the corpus' counter-evidence (how many sentences state the gene's inheritance as recessive or

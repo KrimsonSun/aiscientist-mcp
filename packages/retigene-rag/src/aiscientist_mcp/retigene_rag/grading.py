@@ -197,9 +197,14 @@ def is_claim(c: dict[str, Any]) -> bool:
 def meets_a(c: dict[str, Any]) -> bool:
     """The curator's A sentence: an unhedged statement (or hedged only about something else) that HI
     of the gene itself causes a retinal, ocular or syndromic-with-eye-disease phenotype, from the
-    paper's own finding or a background statement, and verified verbatim in the corpus."""
+    paper's own finding or a background statement, and verified verbatim in the corpus. The sentence
+    names the gene, or its paper is about the gene (``gene_named``): a sentence filed here only because
+    its neighbour names the gene says nothing explicit about it (CLN8's A once rested on a sentence that
+    lists the variant kinds reported before, next to a sentence on CLN8, in a paper whose title names
+    the disease, not the gene)."""
     return (
-        c["dosage_claim"] == "yes"
+        c.get("gene_named", True)
+        and c["dosage_claim"] == "yes"
         and c["subject_is_gene_dosage"]
         and (c["hedge"] == "none" or c["hedge_target"] == "other")
         and c["mechanism_stated"] == "haploinsufficiency"
@@ -389,7 +394,8 @@ def meets_a_with_gene(c: dict[str, Any], checks: list[dict[str, Any]]) -> bool:
     if meets_a(c):
         return True
     if not (
-        c["dosage_claim"] == "yes"
+        c.get("gene_named", True)
+        and c["dosage_claim"] == "yes"
         and c["subject_is_gene_dosage"]
         and (c["hedge"] == "none" or c["hedge_target"] == "other")
         and c["mechanism_stated"] == "haploinsufficiency"
@@ -487,6 +493,11 @@ def gene_review_messages(
             )
         if c.get("restates_study"):
             flags += ", RESTATES_ONE_STUDY (restates another study's families, not established knowledge)"
+        if not c.get("gene_named", True):
+            flags += (
+                ", GENE_NOT_NAMED (the sentence names no gene and its paper's title does not name this one: it is"
+                " here because a neighbouring sentence names the gene, so it is not an explicit statement about it)"
+            )
         lines.append(f"    CHECK: {flags}" + ("" if c.get("quote_verified") else ", quote_not_verified"))
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
 
@@ -534,6 +545,7 @@ GRADE_COLUMNS = (
     "gene_status",
     "reviewed_by",
     "code_adjusted",
+    "source_check",
     "error",
 )
 SENTENCE_COLUMNS = (
@@ -550,6 +562,7 @@ SENTENCE_COLUMNS = (
     "phenotype_kind",
     "evidence_type",
     "gene_in_quote",
+    "gene_named",
     "cite_like",
     "quote_verified",
     "meets_a",
@@ -568,6 +581,10 @@ SENTENCE_COLUMNS = (
 # Sentences per pass-one call: a gene with more is read in several calls (CRX has 66 in RetiGene).
 MAX_SENTENCES_PER_CALL = 60
 
+# An A's claim read in its paper (``source_check.py``): the verdicts that take it to B, in code_adjusted's words.
+SOURCE_DOWNGRADE = {"contested": "contested", "not_stated": "not stated for this gene"}
+SourceCheck = Callable[[str, list[SentenceHit], list[dict[str, Any]]], dict[str, Any]]
+
 
 @dataclass
 class GeneGrade:
@@ -577,6 +594,7 @@ class GeneGrade:
     review: dict[str, Any] | None = None
     reviewed_by: str = ""  # "rules" (no claim: graded in code), the review model, or ""
     code_adjusted: str = ""  # what the code changed in the model's grade, and why
+    source_check: dict[str, Any] | None = None  # an A's claim read in its paper (see source_check.py)
     error: str = ""
 
 
@@ -640,6 +658,7 @@ def check_gene(
     max_per_call: int | None = None,
     retries: int = 1,
     passes: int = 1,
+    named: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Pass one for one gene: its checked sentences (one per hit, numbered as in ``hits``) with the
     quote verified against the corpus text, and an error message when a batch could not be read.
@@ -653,9 +672,10 @@ def check_gene(
     counts only through another sentence of the same paper); the reading that saw the claim's own
     evidence, the gene's own dosage, the mechanism or a verbatim quote is kept; a sentence argues
     against HI only when every reading says so. The reviewer sees the merged reading and which
-    fields differed."""
+    fields differed. ``named``: the ids of the sentences that name the gene by any of its HGNC names
+    (without it, by its symbol)."""
     readings = [
-        _check_gene_once(gene, hits, check_fn, titles=titles, max_per_call=max_per_call, retries=retries)
+        _check_gene_once(gene, hits, check_fn, titles=titles, max_per_call=max_per_call, retries=retries, named=named)
         for _ in range(max(1, passes))
     ]
     out, err = readings[0]
@@ -734,6 +754,13 @@ def check_gene(
     return out, err
 
 
+def names_gene(gene: str, h: SentenceHit, named: set[str] | None = None, title: str = "") -> bool:
+    """Whether a sentence can state a claim about ``gene``: it names the gene (its id is in ``named``,
+    the sentences that name it by any HGNC name; or its text holds the symbol), or its paper's title
+    names it ("This results in haploinsufficiency." in a paper on the gene)."""
+    return (named is not None and h.sid in named) or _word(gene, h.text) or _word(gene, title)
+
+
 def verify_quote(quote: str, h: SentenceHit) -> tuple[bool, str]:
     """``(verified, quote)``: the model's quote when it is in the sentence or its neighbours
     verbatim; the corpus sentence itself when the model shortened or ran on past it (it copied the
@@ -764,8 +791,10 @@ def _check_gene_once(
     titles: Any = (),
     max_per_call: int | None = None,
     retries: int = 1,
+    named: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     is_ref = _is_reference_entry(titles)
+    by_pmid = _title_map(titles)
     out: list[dict[str, Any]] = []
     errors: list[str] = []
     for rng in _batches(len(hits), max_per_call or MAX_SENTENCES_PER_CALL):
@@ -813,6 +842,7 @@ def _check_gene_once(
             if c["eye_unnamed"]:
                 c["phenotype_kind"] = "syndromic_eye_minor"
             c["gene_in_quote"] = _word(gene, c["quote"]) if c["quote"] else False
+            c["gene_named"] = names_gene(gene, h, named, by_pmid.get(h.pmid, ""))
             c["cite_like"] = is_ref(h.text, h.prev, h.next)
             if c["cite_like"] and c["evidence_type"] in ("primary_finding", "background_statement"):
                 c["evidence_type"] = "reference_entry"
@@ -864,6 +894,9 @@ def grade_gene(
     review_model: str = "review",
     retries: int = 1,
     check_passes: int = 1,
+    named: set[str] | None = None,
+    record_conflict: str = "",
+    source_check: SourceCheck | None = None,
 ) -> GeneGrade:
     """Both passes for one gene. The code's guards on the model's grade:
     * a sentence that a reading could not read (its batch's reply was not the JSON asked for, after
@@ -879,8 +912,14 @@ def grade_gene(
       from one paper -> B (the curator's SOX5; NR2F1 has many papers);
     * a review of N while a sentence meets the A conditions -> B (the reviewer must say why in its
       reason; the code does not promote to A, it refuses to drop a verified explicit claim silently);
-    * an unreadable review -> ``unresolved`` (listed apart, never as A)."""
-    checks, err = check_gene(gene, hits, check_fn, titles=titles, retries=retries, passes=check_passes)
+    * an unreadable review -> ``unresolved`` (listed apart, never as A);
+    * an A whose RetiGene record does not fit a dominant mechanism (``record_conflict``: recessive only,
+      or the gene discarded) -> B: the claim is contradicted by the curated record of these papers;
+    * an A that ``source_check`` (the claim read in its paper, beside the corpus' statements of the
+      gene's inheritance) finds contested or not stated -> B. It never raises a grade, and an A stands
+      when its reply cannot be read (``source_check`` then says so)."""
+    checks, err = check_gene(gene, hits, check_fn, titles=titles, retries=retries, passes=check_passes,
+                             named=named)  # fmt: skip
     g = GeneGrade(gene, "unresolved", checks, error=err)
     missed = [c["sentence"] for c in checks if c.get("unread") or c.get("readings_missing")]
     if missed or (not checks and err):
@@ -953,6 +992,18 @@ def grade_gene(
         )
     elif g.grade == "N" and n_a:
         g.grade, g.code_adjusted = "B", f"review said N, but {n_a} verified sentence(s) meet the A conditions"
+    if g.grade == "A" and record_conflict:
+        g.grade, g.code_adjusted = (
+            "B",
+            f"review said A, but {record_conflict}, which a haploinsufficiency claim contradicts",
+        )
+    elif g.grade == "A" and source_check is not None:
+        g.source_check = v = source_check(gene, hits, checks)
+        if v.get("verdict") in SOURCE_DOWNGRADE:
+            g.grade, g.code_adjusted = (
+                "B",
+                f"review said A, but read in its paper the claim is {SOURCE_DOWNGRADE[v['verdict']]}: {v.get('reason', '')}",
+            )
     return g
 
 
@@ -969,12 +1020,16 @@ def grade_genes(
     max_genes: int = 0,
     workers: int = 1,
     check_passes: int = 1,
+    record_conflict: Callable[[str], str] | None = None,
+    source_check: SourceCheck | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(gene rows, sentence rows)`` for every gene in ``groups`` (the nameless group ``""`` and
     symbols HGNC does not know are skipped and logged). Gene rows in grade order A, B, N, unresolved,
     then by symbol; ``GRADE_COLUMNS`` / ``SENTENCE_COLUMNS`` name the fields. ``workers`` genes are
     graded at a time (their model calls run in threads, so ``check_fn`` / ``review_fn`` must be safe
-    to call from several threads); an exception in one gene stops the rest."""
+    to call from several threads); an exception in one gene stops the rest. ``record_conflict(symbol)``:
+    why the gene's RetiGene record does not fit a dominant mechanism ("" when it fits, or without a gene
+    table); ``source_check``: the reading of an A's claim in its paper (see :func:`grade_gene`)."""
     gene_rows: list[dict[str, Any]] = []
     sent_rows: list[dict[str, Any]] = []
     merged: dict[str, tuple[str, list[SentenceHit]]] = {}  # symbol -> (status, hits of every spelling)
@@ -1004,6 +1059,9 @@ def grade_genes(
             review_model=review_model,
             retries=retries,
             check_passes=check_passes,
+            named={h.sid for h in hits if any(hgnc.norm(g)[0] == sym for g in h.genes)},
+            record_conflict=record_conflict(sym) if record_conflict else "",
+            source_check=source_check,
         )
 
     if workers > 1 and len(todo) > 1:
@@ -1050,6 +1108,7 @@ def grade_genes(
                 "gene_status": status,
                 "reviewed_by": g.reviewed_by,
                 "code_adjusted": g.code_adjusted,
+                "source_check": _source_summary(g.source_check),
                 "error": g.error,
             }
         )
@@ -1059,6 +1118,13 @@ def grade_genes(
     order = {"A": 0, "B": 1, "N": 2, "unresolved": 3}
     gene_rows.sort(key=lambda r: (order.get(r["grade"], 9), r["gene"]))
     return gene_rows, sent_rows
+
+
+def _source_summary(v: dict[str, Any] | None) -> str:
+    """The gene row's ``source_check``: the verdict and its reason ("" for a gene that was not an A)."""
+    if not v:
+        return ""
+    return f"{v.get('verdict', '')}: {v.get('reason', '')}".strip(": ")
 
 
 def recall_report(gene_rows: list[dict[str, Any]], reference: list[dict[str, str]]) -> dict[str, Any]:

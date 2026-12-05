@@ -327,10 +327,17 @@ def _offline(messages: list[dict[str, str]]) -> tuple[str, dict]:
     """A stand-in reader for the tests. Check: a sentence claims haploinsufficiency when it says
     "haploinsufficien" or "loss of one copy"; hedged with a hedge word; ruled out with "does not cause";
     ocular when it names an eye disease. Review: A when a sentence is marked MEETS_A, B when one claims,
-    N otherwise."""
+    N otherwise. Source check: contested when the gene has recessive statements and no dominant ones,
+    else confirmed, resting on the first claim."""
     system, user = messages[0]["content"], messages[-1]["content"]
     gene = (re.search(r"^GENE: (\S+)", user, re.M) or [None, ""])[1]
-    if "HOW TO APPLY THEM" in system:
+    if "SOURCE CHECK" in system:
+        rec, dom = (int((re.search(rf"- {k} wording [^:]*: (\d+) sentences", user) or [0, 0])[1])
+                    for k in ("recessive", "dominant"))  # fmt: skip
+        claim = re.search(r"^  >> (\S+)  (.*)$", user, re.M)
+        reply = {"verdict": "contested" if rec and not dom else "confirmed", "reason": "offline",
+                 "sentence_id": claim[1] if claim else "", "quote": claim[2] if claim else ""}  # fmt: skip
+    elif "HOW TO APPLY THEM" in system:
         lines = user.splitlines()
         meets = [int(m[1]) for i, m in enumerate(_LINE.finditer(user)) if "MEETS_A" in _check_of(lines, m[1])]
         claims = re.findall(r"dosage_claim=(yes|hypothesis_only)", user)

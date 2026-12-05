@@ -159,6 +159,17 @@ def _record(row: dict) -> Record:
     )
 
 
+def _dosage_misfit(records: list[Record]) -> tuple[str, str]:
+    """``("recessive", gene)`` when every established record of the gene is AR only, ``("discarded", gene)``
+    when the gene's only records are discarded ones, else ``("", "")``."""
+    est = [r for r in records if r.status == "established"]
+    if est and {m for r in est for m in r.values("inheritance")} == {"AR"}:
+        return "recessive", est[0].gene
+    if records and not est and all(r.status == "discarded" for r in records):
+        return "discarded", records[0].gene
+    return "", ""
+
+
 @dataclass(frozen=True)
 class GeneTable:
     version: str
@@ -252,12 +263,20 @@ class GeneTable:
     def dosage_note(self, records: list[Record]) -> str:
         """For a gene said to act through haploinsufficiency (one lost copy causes the disease): what in the
         table does not fit that, '' when nothing. Only a recessive record, or a discarded gene."""
-        est = [r for r in records if r.status == "established"]
-        got = {m for r in est for m in r.values("inheritance")}
-        if est and got == {"AR"}:
-            return f"RetiGene v{self.version} lists {est[0].gene} as AR only: check which phenotype the claim is for"
-        if records and not est and all(r.status == "discarded" for r in records):
-            return f"RetiGene v{self.version} discarded {records[0].gene} as a disease gene"
+        kind, gene = _dosage_misfit(records)
+        if kind == "recessive":
+            return f"RetiGene v{self.version} lists {gene} as AR only: check which phenotype the claim is for"
+        if kind == "discarded":
+            return f"RetiGene v{self.version} discarded {gene} as a disease gene"
+        return ""
+
+    def dosage_conflict(self, records: list[Record]) -> str:
+        """The same misfit as :meth:`dosage_note`, as the reason a curation's A becomes B ('' when none)."""
+        kind, gene = _dosage_misfit(records)
+        if kind == "recessive":
+            return f"RetiGene v{self.version} lists {gene} as autosomal recessive only"
+        if kind == "discarded":
+            return f"RetiGene v{self.version} discarded {gene} as a disease gene"
         return ""
 
     def similar(self, symbol: str, limit: int = 8) -> list[str]:

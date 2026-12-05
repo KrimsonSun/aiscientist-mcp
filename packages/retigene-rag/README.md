@@ -17,7 +17,7 @@ sentence, each with a verbatim quote, PMID and page.
 | `read_passage` | `pmid`, `chunk` | the whole passage with its citation, title and DOI |
 | `submit_curation` | `question`, `terms`, `estimate_only`, `max_cost_usd`, `rerun` | `curation_id`, `state`; when COMPLETED the A and B genes and the run's time, calls, tokens and cost. `estimate_only`: genes, calls, tokens and cost, no model call |
 | `curation_status` | `curation_id` | `state`, model calls so far; when COMPLETED as above |
-| `get_genes` | `curation_id`, `grades`, `top`, `full` | the gene table: grade, phenotype, quote with PMID, page and sentence id, what the rules changed, and what RetiGene has on the gene (`retigene`, `table_note`) |
+| `get_genes` | `curation_id`, `grades`, `top`, `full` | the gene table: grade, phenotype, quote with PMID, page and sentence id, what the rules changed, the reading of an A's claim in its paper (`source_check`), and what RetiGene has on the gene (`retigene`, `table_note`) |
 | `get_evidence` | `curation_id`, `gene`, `pmid`, `grades`, `offset`, `limit` | the sentence table: every sentence read for a gene, with the checks behind its grade |
 | `evaluate` | `curation_id`, `reference` | A recall (all, ocular, syndromic), B listed apart, N listed, pass flags, against the curator reference |
 | `write_report` | `curation_id` | `report.md`: the A genes, the B genes apart, the run |
@@ -52,14 +52,15 @@ starts, not a filter: in the corpus, the statements about a gene are often in pa
   table does not have for the gene. In a curation, `get_genes` gives every row the gene's status and
   inheritance in RetiGene (`retigene`), and an A or B row a `table_note` when that record does not fit a
   haploinsufficiency claim: the gene is recessive only, or RetiGene discarded it. The note is read from the
-  table when the row is read. It changes no grade and is not stored with the curation.
+  table when the row is read and is not stored with the curation. The curation itself bounds its A grades
+  with the same record (step 5 below).
 
 On RetiGene v1.12 with the HGNC table of 2026-10-14: 759 of the 762 gene names are approved symbols, 2 are
 previous symbols (CLUAP1, TRAF3IP1) and 1 is unknown to HGNC (OR2W7). 2,104 other HGNC names resolve to a
 RetiGene gene, and 16 are aliases of two of them. None of the 15 A genes of the curator reference is
-recessive only or discarded in the table. ABCA4, CLN8 (recessive only) and FSCN2 (discarded), three of the A
-genes outside the reference in the test below, each get a note, and so does RCBTB1, which the curator graded
-B. The corpus tools were not run on the RetiGene index for this, only on the tests' index.
+recessive only or discarded in the table. ABCA4, CLN8 (recessive only) and FSCN2 (discarded) were A genes
+outside the reference in every curation of 0.0.6 and get a note; since 0.0.7 the curation grades ABCA4 and
+FSCN2 B by their record, and CLN8 N (see the test below). RCBTB1, which the curator graded B, gets a note too.
 
 **The curation** (`submit_curation`) is the corpus-wide scan of RCHENLAB/AiScientist #95, with the
 sentence grading of #99 (Ziyao Ma, rules revision 17):
@@ -79,7 +80,23 @@ sentence grading of #99 (Ziyao Ma, rules revision 17):
    mechanisms; **N**, not supported.
 4. The code bounds the grade: every quote is checked verbatim against the corpus, an A needs a sentence that
    meets the A conditions, and a contradiction, a hedged primary conclusion, a milder-phenotype statement or
-   a non-ocular phenotype lowers it.
+   a non-ocular phenotype lowers it. A sentence meets the A conditions only when it names the gene (by any
+   of its HGNC names) or stands in a paper whose title names it: a sentence filed under the gene because
+   its neighbour names it says nothing explicit about the gene, and the review sees it marked
+   `GENE_NOT_NAMED`.
+5. An A then stands only after two more checks. The gene's RetiGene record must fit a dominant mechanism: a
+   gene the gene table lists as autosomal recessive only, or discarded, is graded B, and `code_adjusted`
+   names the record. Then the review model reads the claim again in its paper (`source_check`): each
+   sentence that meets A inside its passage (four sentences before and after it in its paper), beside the
+   corpus' statements of the gene's inheritance (the sentences that name it with recessive and with
+   dominant wording, counted, five of each shown). The scan of step 1 never reads those statements: in
+   RetiGene 541 sentences name ABCA4 with recessive wording and 3 with "haploinsufficiency". The claim is
+   read twice. When both readings find it contested (its passage says the disease needs both alleles,
+   carriers are unaffected or HI is debated, or a corpus sentence states the same disease as recessive) or
+   not stated for the gene (a cited title or reference entry, another gene's or a region's dosage, a list
+   of the variant kinds reported), the A becomes B and `code_adjusted` gives the reason; one confirming
+   reading keeps the A. `source_check` in the gene table holds the verdict and its reason. Without a gene
+   table only the source check bounds the A.
 
 **Which names are genes.** A name in a sentence is a gene when HGNC lists it as an approved symbol, a
 previous symbol or an alias of one gene, and it is not an abbreviation of this field (ERG, RPE, OCT, ...;
@@ -105,8 +122,8 @@ to 162 of 331 genes were never named in their own quotes, 42% of the calls in th
 `submit_curation` counts the genes that only a neighbour names; `estimate_only` gives it with no model call.
 The rule of 0.0.6 was not run on the RetiGene index.
 
-A curation is kept under an id made of its terms, the rules, the models and the index fingerprint, and
-asking again reuses it. Every model reply is cached (`RETIGENE_CACHE`), so a rerun, a reworded question with
+A curation is kept under an id made of its terms, the rules, the models, the index fingerprint and the gene
+table release, and asking again reuses it. Every model reply is cached (`RETIGENE_CACHE`), so a rerun, a reworded question with
 the same sentences, or a corpus update reads only what changed.
 
 The id also holds the server's minor version (`0.0`), so a patch release reuses the curations of the
@@ -185,7 +202,7 @@ load and the curation. Input tokens include the cached system prompts (about thr
 - **B genes.** All 7 were kept apart in every run, graded B, except RP1 graded N once.
 - **A genes outside the reference.** ABCA4 and FSCN2 in every run; CLN8 and FH (the CFH protein, factor H,
   read as a gene) in some. They are not in the curator's 24 and have not been checked by a curator. Since
-  0.0.5 the scan no longer takes FH as a gene in those papers.
+  0.0.5 the scan no longer takes FH as a gene in those papers, and since 0.0.7 none of the others is A (below).
 - **Since 0.0.5** every curation reads the four phrases, so the first question reads what the reworded one
   did. Of the four, only "heterozygous loss" adds sentences on RetiGene (35; "one copy is lost" matches
   none, and the dosage wording already holds the other two). In 8 runs of 0.0.2 with the phrases as terms,
@@ -199,4 +216,30 @@ load and the curation. Input tokens include the cached system prompts (about thr
   `search_passages` 15 s per call (most of it the corpus and model load), and its query vectors equal the
   stored chunk vectors (cosine 1.000000 on 8 passages).
 
-The offline tests use a stand-in model and embedder (`offline-test`): 38 tests, about 10 s.
+**0.0.7, the A bounds** (`eval/curation_eval.py`, no agent, Haiku for both readers at low effort, the lab's
+index and RetiGene v1.15; 2026-12-02). Three runs with an empty reply cache, then the same three again from
+their reply caches with the source check as released (two readings, the same-disease rule), so the check and
+review readings are those of the first three and only the source check is read again; one more run without
+the gene table, from run 1's replies; and one run of the question as an AiScientist user asked it, "What is
+the complete of haploinsufficient genes in RetiGene papers", with no terms and an empty cache.
+
+| Runs | Sentences, genes | Time | Model calls | Cost | A genes | B listed apart | A outside the reference |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 3, released source check | 505, 257 | 125-127 s | 647-651, of them 30-32 source check | $0.26-0.27 | 15/15, 14/15, 15/15 | 7/7 | none |
+| 1, no gene table | the same | | 36 source check | $0.03 | 15/15 | 7/7 | FSCN2 |
+| 1, the user's question, no terms | 505, 257 | 134 s | 664 | $0.28 | 15/15 | 7/7 | none |
+
+- ABCA4 and FSCN2 are B by their RetiGene record in every run with the table, CLN8 is N (its one sentence
+  names no gene: the review grades it N), and YAP1 is B by the source check: its two claim sentences are the
+  title of a cited paper in two reference lists. Without the table the source check alone takes ABCA4 to B
+  (both readings: its passage calls carrier disease an open question, and the corpus states its disease as
+  recessive); FSCN2 stays A, since its paper states haploinsufficiency for its variant and only the table
+  knows that RetiGene discarded the gene.
+- The run at 14/15 lost JAG1 in the check pass, before any of the new bounds: both readings called Alagille
+  syndrome a syndrome with minor eye findings, so no sentence met A. The check prompt and its input are those
+  of 0.0.6.
+- Why two readings: a first source check prompt, read once, took CFH to B in one run (a recessive drusen
+  phenotype with another name, read as the same disease). With two readings and the same-disease rule, CFH,
+  PAX2 and SHH each had one reading against them in some run, and the other kept them A.
+
+The offline tests use a stand-in model and embedder (`offline-test`): 44 tests, about 10 s.

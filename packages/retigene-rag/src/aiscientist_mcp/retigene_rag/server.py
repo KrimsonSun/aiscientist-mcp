@@ -45,8 +45,10 @@ server = make_server(
     "functional copy') to see what the corpus says, then submit_curation once with those terms. It reads "
     "EVERY sentence that holds them or states the property in words, grades each gene from its own sentences "
     "(A stated, B hedged or contested, N not supported) and returns when done (else poll curation_status). "
-    "Answer from get_genes: the A genes, then the B genes apart, each with its quote, PMID and page; a row's "
-    "table_note says its RetiGene record does not fit the claim (AR only, or discarded): pass it on. "
+    "Answer from get_genes: the A genes, then the B genes apart, each with its quote, PMID and page. An A has "
+    "been read again in its paper (source_check); code_adjusted says why a gene the review graded A is B "
+    "(its RetiGene record is recessive only or discarded, or its claim is contested or not stated in its "
+    "paper): pass it on. "
     "get_evidence gives a gene's sentences; write_report writes both tables as Markdown. "
     "submit_curation(estimate_only=true) gives the calls, tokens and cost before anything runs.\n"
     "- For a question about one gene, disease or method: search_passages (by meaning; with terms, only "
@@ -58,7 +60,7 @@ server = make_server(
 )
 
 COMPACT_GENE = ("gene", "grade", "phenotype_kind", "phenotype", "confidence", "pmid", "page", "quote", "sentence_id",
-                "n_papers", "n_sentences", "code_adjusted")  # fmt: skip
+                "n_papers", "n_sentences", "code_adjusted", "source_check")  # fmt: skip
 COMPACT_SENTENCE = ("gene", "sentence_id", "pmid", "page", "dosage_claim", "hedge", "mechanism_stated",
                     "phenotype_kind", "evidence_type", "meets_a", "contests", "quote", "title")  # fmt: skip
 
@@ -449,7 +451,7 @@ def submit_curation(question: str, terms: list[str] | None = None, estimate_only
         if not merged:
             raise ValueError("no HGNC gene is named in or next to the sentences these terms find")
         est = curate.estimate(merged, loaded.titles, cfg.models(), cfg.workers)
-        cid = curate.curation_id(ts, cfg.models(), index.fingerprint())
+        cid = curate.curation_id(ts, cfg.models(), index.fingerprint(), curate.table_stamp(index))
         d = child_dir(cfg.data_dir, cid, "curation_id")
         info = {"curation_id": cid, "estimate": est, "found": found,
                 "terms": [{"term": t.text, "source": t.source, "n_sentences": t.n_sentences} for t in found_terms],
@@ -526,10 +528,12 @@ def _table_side(cfg, row: dict) -> dict:
 def get_genes(curation_id: str, grades: str = "A,B", top: int = 100, full: bool = False) -> dict[str, Any]:
     """The gene table of a curation, A first, then B, then N and unresolved: gene, grade, phenotype kind and
     phenotype, confidence, the quoted sentence with its PMID, page and sentence id, papers and sentences read,
-    and what the rules changed (code_adjusted). full=true adds the reason, the counts of claims and the paper's
-    citation. `grades`: comma-separated grades to return (default A,B). With a gene table, each row has
-    `retigene` (the gene's status and inheritance there, or 'not listed'), and an A or B row has `table_note`
-    when that record does not fit a haploinsufficiency claim: AR only, or discarded. The grade is unchanged."""
+    what the rules changed (code_adjusted) and, for a gene the review graded A, the reading of its claim in its
+    paper beside the corpus' inheritance statements (source_check: confirmed, contested or not_stated, with
+    the reason). full=true adds the reason, the counts of claims and the paper's citation. `grades`:
+    comma-separated grades to return (default A,B). With a gene table, each row has `retigene` (the gene's
+    status and inheritance there, or 'not listed'), and an A or B row has `table_note` when that record does not
+    fit a haploinsufficiency claim (AR only, or discarded): the curation grades such a gene B, never A."""
     from .curate import GENE_COLUMNS, read_csv
 
     cfg = Settings.from_env()

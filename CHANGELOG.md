@@ -55,6 +55,27 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## retigene-rag 0.0.7 - Unreleased
+
+### Fixed
+
+- retigene-rag 0.0.7: a gene whose RetiGene record is autosomal recessive only, or discarded, is no longer
+  graded A. `get_genes` used to show "AR only; check phenotype" on such an A row and leave the grade; in the
+  curations of 0.0.6, ABCA4 and CLN8 (recessive only) and FSCN2 (discarded) were A. The curation now grades
+  them B, and `code_adjusted` names the record. The gene table release is part of the curation id.
+- retigene-rag 0.0.7: a sentence meets the A conditions only when it names the gene (by any of its HGNC
+  names) or stands in a paper whose title names it. CLN8's A rested on one sentence that names no gene, filed
+  under CLN8 because the sentence before it names it, in a paper whose title names the disease.
+
+### Added
+
+- retigene-rag 0.0.7: an A is read again in its paper before it stands (`source_check`). The review model
+  reads each sentence that meets A inside its passage (four sentences before and after it in its paper),
+  beside the corpus' statements of the gene's inheritance (the sentences naming it with recessive and with
+  dominant wording, counted, five of each shown), which the sentence scan never reads. When two readings both
+  find the claim contested or not stated for the gene, the A becomes B, with the reason in `code_adjusted`;
+  the verdict is in the gene table's new `source_check` column. Rules revision 18.
+
 ## retigene-rag 0.0.6 - 2026-11-29
 
 ### Fixed

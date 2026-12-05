@@ -84,7 +84,7 @@ def test_gene_tools(env, index):
     from mcp import Client
 
     _more_hgnc(index)
-    table = index / "Full_gene_table_v9.9.tsv"  # PRPF31 as a recessive gene, to see a note on an A gene
+    table = index / "Full_gene_table_v9.9.tsv"  # PRPF31 as a recessive gene: its A becomes B, with a note
     table.write_text("".join(line.replace("AD", "AR") if line.startswith("PRPF31\t") else line
                              for line in table.read_text().splitlines(keepends=True)))  # fmt: skip
 
@@ -131,7 +131,12 @@ def test_gene_tools(env, index):
             got = (await c.call_tool("get_genes", {"curation_id": cur["curation_id"],
                                                     "grades": "A,B,N"})).structured_content  # fmt: skip
             rows = {r["gene"]: r for r in got["rows"]}
-            assert rows["PRPF31"]["grade"] == "A" and "lists PRPF31 as AR only" in rows["PRPF31"]["table_note"]
+            prpf31 = rows["PRPF31"]  # the review says A; the record of a recessive gene contradicts it
+            assert prpf31["grade"] == "B" and "lists PRPF31 as AR only" in prpf31["table_note"]
+            assert prpf31["code_adjusted"] == ("review said A, but RetiGene v9.9 lists PRPF31 as autosomal recessive "
+                                               "only, which a haploinsufficiency claim contradicts")  # fmt: skip
+            assert prpf31["source_check"] == ""  # the record decided it: no source check call
+            assert rows["PAX6"]["grade"] == "A" and rows["PAX6"]["source_check"].startswith("confirmed")
             assert rows["PAX6"]["retigene"] == "established AD" and "table_note" not in rows["PAX6"]
             assert rows["SOX2"]["retigene"] == "candidate" and "table_note" not in rows["SOX2"]
             assert rows["UNC119"]["retigene"] == "not listed"

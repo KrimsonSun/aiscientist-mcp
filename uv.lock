@@ -280,7 +280,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "aiscientist-mcp-retigene-rag"
-version = "0.0.6"
+version = "0.0.7"
 source = { editable = "packages/retigene-rag" }
 dependencies = [
     { name = "aiscientist-mcp-common" },

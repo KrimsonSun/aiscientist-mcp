@@ -5,12 +5,14 @@
    names none.
 2. ``grading.grade_genes``: the check model reads each gene's sentences twice against the rules, the
    review model grades the genes with a claim A / B / N by the curator's definitions, and the code
-   bounds the grade on verified quotes.
+   bounds the grade on verified quotes. An A then stands only when the gene's RetiGene record fits a
+   dominant mechanism (not recessive only, not discarded) and the review model, reading the claim in its
+   paper beside the corpus' statements of the gene's inheritance, confirms it (``source_check``).
 3. Two tables in the curation folder: ``genes.csv`` (one row per gene) and ``sentences.csv`` (one row per
    checked sentence), each with a verbatim quote, PMID and page; ``requests.csv`` (what each term found)
    and ``curation.json`` (time, calls, tokens and cost of each model).
 
-A curation is kept by its id: the terms, the rules, the models and the index fingerprint. Asking again
+A curation is kept by its id: the terms, the rules, the models, the index fingerprint and the gene table. Asking again
 with the same ones reuses it, and the model replies are cached across curations, so a reworded question
 or a corpus update reads only the genes whose sentences changed. A curation that a version before
 ``READINGS_SINCE`` made is not reused (``outdated``): it is run again, from the cached replies.
@@ -31,12 +33,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import __version__, grading
+from . import __version__, grading, source_check
 from . import corpus as C
 from . import model as M
 
 PROPERTY = "haploinsufficiency"
-RULES_REVISION = 17  # the sentence-curation rules of RCHENLAB/AiScientist #99
+RULES_REVISION = 18  # the sentence-curation rules of RCHENLAB/AiScientist #99; 18: the A bounds of 0.0.7
 READINGS_SINCE = "0.0.2"  # the first version that merges a gene's two readings as this one does
 MAX_TERMS = 12
 REQUEST_COLUMNS = ("term", "kind", "source", "n_sentences")
@@ -55,15 +57,17 @@ def rules_digest() -> str:
         *C.DOSAGE_PHRASES,
         f"scan {C.SCAN_REVISION}",
         *grading.fingerprint_parts(),
+        *source_check.fingerprint_parts(),
         ",".join(GENE_COLUMNS),
         ",".join(SENTENCE_COLUMNS),
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-def curation_id(terms: list[str], models: dict, fingerprint: str) -> str:
+def curation_id(terms: list[str], models: dict, fingerprint: str, table: str = "") -> str:
+    """The id a curation is kept by; ``table``: the gene table release it bounds the A grades with."""
     key = json.dumps([rules_digest(), sorted(t.lower() for t in terms), models, fingerprint,
-                      __version__.rsplit(".", 1)[0]], sort_keys=True)  # fmt: skip
+                      __version__.rsplit(".", 1)[0], table], sort_keys=True)  # fmt: skip
     return f"{PROPERTY}-{hashlib.sha256(key.encode()).hexdigest()[:12]}"
 
 
@@ -100,6 +104,45 @@ class Loaded:
         self.manifest = C.read_manifest(index.manifest)
         self.titles = {p: m["title"] for p, m in self.manifest.items() if m.get("title")}
         self.n_papers = len({str(s.get("pmid")) for s in self.sentences})
+        self.gene_table, self.table_error = load_gene_table(index)
+        self._reader: source_check.SourceReader | None = None
+        self._reader_lock = threading.Lock()
+
+    def reader(self) -> source_check.SourceReader:
+        """The corpus for reading an A's claim in its paper, built on first use."""
+        with self._reader_lock:
+            if self._reader is None:
+                self._reader = source_check.SourceReader(self.sentences, self.titles,
+                                                         grading._is_reference_entry(self.titles))  # fmt: skip
+            return self._reader
+
+    def record_conflict(self, symbol: str) -> str:
+        """Why the gene's RetiGene record does not fit a dominant mechanism ('' when it does or there is no table)."""
+        if self.gene_table is None:
+            return ""
+        return self.gene_table.dosage_conflict(self.gene_table.resolve(symbol, self.hgnc)["records"])
+
+
+def load_gene_table(index) -> tuple[Any, str]:
+    """The index's RetiGene gene table release and '', or None and why there is none (the A grades are then
+    bounded by the source check alone)."""
+    from .gene_table import GeneTable
+
+    path = getattr(index, "gene_table", None)
+    if not path or not Path(path).is_file():
+        return None, "no RetiGene gene table beside the index"
+    try:
+        return GeneTable.load(path), ""
+    except (OSError, ValueError) as e:
+        return None, f"gene table not read: {e}"
+
+
+def table_stamp(index) -> str:
+    """The gene table a curation is bounded with, for its id: the file's name and size ('' when none)."""
+    path = getattr(index, "gene_table", None)
+    if not path or not Path(path).is_file():
+        return ""
+    return f"{Path(path).name}:{Path(path).stat().st_size}"
 
 
 def find(loaded: Loaded, agent_terms: list[str]) -> tuple[list[C.Term], dict[str, list[C.SentenceHit]], dict]:
@@ -126,7 +169,8 @@ def estimate(merged: dict[str, list[C.SentenceHit]], titles: dict, models: dict,
     pass is counted from its requests; the review is assumed for a quarter to a half of the genes (36% on
     the haploinsufficiency question). The system prompts are read from the provider's cache after the first
     call (a tenth of the input price), and the output per sentence and reading is the range measured on
-    RetiGene with Claude Haiku 5.5 at low effort (about 320 tokens)."""
+    RetiGene with Claude Haiku 5.5 at low effort (about 320 tokens). The source check reads 5-10% of the
+    genes (the A grades), about 4,000 tokens in and 400 out each."""
     passes = int(models["check_passes"])
     calls = user = sentences = 0
     for gene, hits in merged.items():
@@ -145,12 +189,16 @@ def estimate(merged: dict[str, list[C.SentenceHit]], titles: dict, models: dict,
         check = {"in": user * passes / CHARS_PER_TOKEN, "cached": calls * passes * sys_check,
                  "out": sentences * passes * o_sent}  # fmt: skip
         review = {"in": share * user * 1.6 / CHARS_PER_TOKEN, "cached": reviewed * sys_review, "out": reviewed * o_rev}
+        sourced = math.ceil(genes * share / 5)
+        source = {"in": sourced * 4000, "cached": 0, "out": sourced * 400}
         usd = sum(
-            (u["in"] * p[0] + u["cached"] * p[0] * 0.1 + u["out"] * p[1]) / 1e6 for u, p in ((check, pc), (review, pr))
+            (u["in"] * p[0] + u["cached"] * p[0] * 0.1 + u["out"] * p[1]) / 1e6
+            for u, p in ((check, pc), (review, pr), (source, pr))
         )
-        n = calls * passes + reviewed
-        rows.append({"calls": n, "input_tokens": round(check["in"] + check["cached"] + review["in"] + review["cached"]),
-                     "output_tokens": round(check["out"] + review["out"]), "cost_usd": round(usd, 3),
+        n = calls * passes + reviewed + sourced
+        rows.append({"calls": n, "input_tokens": round(check["in"] + check["cached"] + review["in"] + review["cached"]
+                                                       + source["in"]),
+                     "output_tokens": round(check["out"] + review["out"] + source["out"]), "cost_usd": round(usd, 3),
                      "minutes": round((n * secs / max(1, workers) + 40) / 60, 1)})  # fmt: skip
     return out | {k: [rows[0][k], rows[1][k]] for k in rows[0]}
 
@@ -181,14 +229,14 @@ def run(d: Path, index, cache_dir: Path | None, loaded: Loaded | None = None) ->
     cache = M.ReplyCache(cache_dir)
     progress = d / "progress.json"
     lock = threading.Lock()
-    done = {"check": 0, "review": 0}
+    done = {"check": 0, "review": 0, "source": 0}
 
     def counted(role: str, call: M.Complete) -> M.Complete:
         def wrapped(messages):
             text = call(messages)
             with lock:
                 done[role] += 1
-                if (done["check"] + done["review"]) % 10 == 0:  # often enough for curation_status
+                if sum(done.values()) % 10 == 0:  # often enough for curation_status
                     tmp = progress.with_suffix(".tmp")
                     tmp.write_text(json.dumps({"model_calls": done, "estimate_calls": req["estimate"]["calls"]}))
                     tmp.replace(progress)
@@ -200,11 +248,18 @@ def run(d: Path, index, cache_dir: Path | None, loaded: Loaded | None = None) ->
         return M.complete(models["provider"], model, effort=models["effort"], meter=meter, cache=cache)
 
     check, review = counted("check", C_(models["check_model"])), counted("review", C_(models["review_model"]))
-    log_lines: list[str] = []
+    source_call = counted("source", C_(models["review_model"]))
+
+    def source(gene, hits, checks):  # the corpus reader is built when the first A is read, not before
+        return loaded.reader().checker(source_call)(gene, hits, checks)
+
+    log_lines: list[str] = [loaded.table_error] if loaded.table_error else []
     gene_rows, sent_rows = grading.grade_genes(groups, check, review, hgnc=loaded.hgnc, titles=loaded.titles,
                                                review_model=models["review_model"], log=log_lines.append,
                                                workers=int(req.get("workers") or 16),
-                                               check_passes=int(models["check_passes"]))  # fmt: skip
+                                               check_passes=int(models["check_passes"]),
+                                               record_conflict=loaded.record_conflict,
+                                               source_check=source)  # fmt: skip
     t3 = time.time()
     (d / "grading.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
     for r in gene_rows:
@@ -233,6 +288,8 @@ def run(d: Path, index, cache_dir: Path | None, loaded: Loaded | None = None) ->
         "genes_B": [r["gene"] for r in gene_rows if r["grade"] == "B"],
         "unresolved": [r["gene"] for r in gene_rows if r["grade"] == "unresolved"],
         "code_adjusted": {r["gene"]: r["code_adjusted"] for r in gene_rows if r["code_adjusted"]},
+        "source_check": {r["gene"]: r["source_check"] for r in gene_rows if r["source_check"]},
+        "gene_table": loaded.gene_table.source if loaded.gene_table is not None else loaded.table_error,
         "usage": usage["by_model"],
         "total": {
             **usage["total"],

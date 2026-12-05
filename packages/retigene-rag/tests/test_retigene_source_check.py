@@ -100,6 +100,9 @@ def _sentences():
         ("4", "A dominant-negative GENEX allele was described."),
         ("5", "An autosomal dominant GENEX family was reported."),
         ("6", "GENEXL is recessive."),
+        ("7", "The disease in this family is autosomal recessive."),
+        ("7", "Asymptomatic heterozygous carriers were found in the family."),
+        ("8", "Heterozygous carriers of GENEX variants were asymptomatic."),
     ]
     out, count = [], {}
     for pmid, text in rows:
@@ -118,6 +121,20 @@ def test_the_reader_shows_the_passage_and_counts_the_inheritance_statements():
     assert (inh["recessive"]["sentences"], inh["recessive"]["papers"]) == (3, 2)
     assert [e[0] for e in inh["recessive"]["examples"]] == ["2:0:0", "2:0:1", "3:0:0"]  # the preferred paper first
     assert (inh["dominant"]["sentences"], inh["dominant"]["papers"]) == (3, 2)  # 1:0:1, the claim, 5:0:0
+    assert inh["recessive"]["in_papers_on_gene"] == 0 and all(e[3] == "names" for e in inh["recessive"]["examples"])
+
+
+def test_statements_in_a_paper_on_the_gene_count_apart_and_unaffected_carriers_not_at_all():
+    r = SourceReader(_sentences(), {"1": "A review of GENEX", "7": "GENEX variants in one family"})
+    inh = r.inheritance(["GENEX"])
+    rec = inh["recessive"]
+    # 7:0:0 names no gene, in a paper whose title names GENEX: shown after the sentences that name it
+    assert (rec["sentences"], rec["papers"], rec["in_papers_on_gene"]) == (3, 2, 1)
+    assert [(e[0], e[3]) for e in rec["examples"]] == [("2:0:0", "names"), ("3:0:0", "names"), ("7:0:0", "paper")]
+    # carriers without the disease (7:0:1, 8:0:0) are incomplete penetrance in a dominant family: no kind counts them
+    assert set(inh) == {"recessive", "dominant"} and inh["dominant"]["in_papers_on_gene"] == 0
+    no_title = SourceReader(_sentences(), {}).inheritance(["GENEX"])["recessive"]
+    assert no_title["in_papers_on_gene"] == 0 and all(e[3] == "names" for e in no_title["examples"])
 
 
 def test_the_request_and_the_reply():
@@ -128,10 +145,13 @@ def test_the_request_and_the_reply():
     assert pick_claims(checks) == checks[:1]
     msgs, shown = r.messages("GENEX", pick_claims(checks), ["GENEX"])
     user = msgs[1]["content"]
-    assert "SOURCE CHECK" in msgs[0]["content"]
+    assert "SOURCE CHECK" in msgs[0]["content"] and "incomplete or variable penetrance" in msgs[0]["content"]
     assert '[1] PMID 1, page 3, "A review of GENEX"; phenotype as read: RP' in user
     assert "  >> 1:0:2  " + CLAIM.format(gene="GENEX") in user and "     1:0:3  Whether carriers" in user
-    assert "- recessive wording (autosomal recessive, biallelic, homozygous, compound heterozygous): 3 sentences in 2 papers." in user  # fmt: skip
+    assert ("- recessive wording (autosomal recessive, biallelic, homozygous, compound heterozygous): 3 sentences "
+            "naming GENEX in 2 papers; 0 more in papers whose title names it.") in user  # fmt: skip
+    assert "INHERITANCE STATEMENTS IN THE CORPUS for GENEX:" in user and "carriers wording" not in user
+    assert "    2:0:0 (PMID 2) [names GENEX]  GENEX disease is autosomal recessive." in user
     reply = {"verdict": "Contested", "reason": "Carriers  are debated.", "sentence_id": "1:0:3",
              "quote": "Whether carriers develop late disease is still debated."}  # fmt: skip
     v = parse_source_check(json.dumps(reply), shown)

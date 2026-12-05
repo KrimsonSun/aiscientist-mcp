@@ -4,7 +4,8 @@ curation over the RetiGene papers.
 For what RetiGene itself curates (a gene's inheritance, phenotype or functional categories, the genes with a
 given combination of them, how many): get_gene, find_genes.
 Flow for "every gene with a property": search_sentences -> submit_curation (curation_status until
-COMPLETED) -> get_genes, get_evidence -> write_report; evaluate scores it against the curator reference.
+COMPLETED) -> verify_genes (every page) -> record_verdicts -> get_genes, get_evidence -> write_report;
+evaluate scores it against the curator reference.
 For a question about one topic: search_passages, read_passage, search_sentences.
 """
 
@@ -45,10 +46,14 @@ server = make_server(
     "functional copy') to see what the corpus says, then submit_curation once with those terms. It reads "
     "EVERY sentence that holds them or states the property in words, grades each gene from its own sentences "
     "(A stated, B hedged or contested, N not supported) and returns when done (else poll curation_status). "
-    "Answer from get_genes: the A genes, then the B genes apart, each with its quote, PMID and page. An A has "
-    "been read again in its paper (source_check); code_adjusted says why a gene the review graded A is B "
-    "(its RetiGene record is recessive only or discarded, or its claim is contested or not stated in its "
-    "paper): pass it on. "
+    "Then read the A genes in their papers yourself: verify_genes gives each one's claims inside their "
+    "passages, its RetiGene record and the corpus' counter-evidence (its recessive and dominant "
+    "statements), a page at a time; read every page, then call record_verdicts with your verdict on every "
+    "gene (confirmed, downgrade_B or downgrade_N), each with the sentence it rests on quoted verbatim. "
+    "Answer from get_genes after that, by final_grade: the A genes, then the B genes apart, each with its "
+    "quote, PMID and page. A gene marked unverified was not read: call it an A not checked in its paper. "
+    "code_adjusted says why a gene the review graded A is B (its RetiGene record is recessive only or "
+    "discarded, or its claim is contested or not stated in its paper): pass it on. "
     "get_evidence gives a gene's sentences; write_report writes both tables as Markdown. "
     "submit_curation(estimate_only=true) gives the calls, tokens and cost before anything runs.\n"
     "- For a question about one gene, disease or method: search_passages (by meaning; with terms, only "
@@ -59,8 +64,9 @@ server = make_server(
     "haploinsufficiency; for another property, read the sentences with search_sentences and read_passage.",
 )
 
-COMPACT_GENE = ("gene", "grade", "phenotype_kind", "phenotype", "confidence", "pmid", "page", "quote", "sentence_id",
-                "n_papers", "n_sentences", "code_adjusted", "source_check")  # fmt: skip
+COMPACT_GENE = ("gene", "final_grade", "grade", "verified", "verdict_reason", "phenotype_kind", "phenotype",
+                "confidence", "pmid", "page", "quote", "sentence_id", "n_papers", "n_sentences", "code_adjusted",
+                "source_check")  # fmt: skip
 COMPACT_SENTENCE = ("gene", "sentence_id", "pmid", "page", "dosage_claim", "hedge", "mechanism_stated",
                     "phenotype_kind", "evidence_type", "meets_a", "contests", "quote", "title")  # fmt: skip
 
@@ -526,30 +532,39 @@ def _table_side(cfg, row: dict) -> dict:
 
 @tool(server)
 def get_genes(curation_id: str, grades: str = "A,B", top: int = 100, full: bool = False) -> dict[str, Any]:
-    """The gene table of a curation, A first, then B, then N and unresolved: gene, grade, phenotype kind and
-    phenotype, confidence, the quoted sentence with its PMID, page and sentence id, papers and sentences read,
-    what the rules changed (code_adjusted) and, for a gene the review graded A, the reading of its claim in its
-    paper beside the corpus' inheritance statements (source_check: confirmed, contested or not_stated, with
-    the reason). full=true adds the reason, the counts of claims and the paper's citation. `grades`:
-    comma-separated grades to return (default A,B). With a gene table, each row has `retigene` (the gene's
-    status and inheritance there, or 'not listed'), and an A or B row has `table_note` when that record does not
-    fit a haploinsufficiency claim (AR only, or discarded): the curation grades such a gene B, never A."""
+    """The gene table of a curation, its final A genes first, then B, then N and unresolved: gene, final_grade
+    (the grade after your record_verdicts: answer by it), grade (the curation's), verified (your verdict:
+    confirmed, downgrade_B or downgrade_N; 'unverified' for an A gene you have not read with verify_genes),
+    phenotype kind and phenotype, confidence, the quoted sentence with its PMID, page and sentence id, papers
+    and sentences read, what the rules changed (code_adjusted) and, for a gene the review graded A, the
+    curation's own reading of its claim in its paper (source_check). full=true adds the reason, the counts of
+    claims and the paper's citation. `grades`: comma-separated curation grades to return (default A,B). With a
+    gene table, each row has `retigene` (the gene's status and inheritance there, or 'not listed'), and an A or
+    B row has `table_note` when that record does not fit a haploinsufficiency claim (AR only, or discarded):
+    the curation grades such a gene B, never A."""
+    from . import verify
     from .curate import GENE_COLUMNS, read_csv
 
     cfg = Settings.from_env()
     with _call():
         d = _completed(cfg, curation_id)
         want = {g.strip().upper() for g in grades.split(",") if g.strip()} or {"A", "B", "N", "UNRESOLVED"}
-        rows = [r for r in read_csv(d / "genes.csv") if r["grade"].upper() in want]
+        everyone = verify.final_rows(read_csv(d / "genes.csv"), verify.read_verdicts(d))
+        rows = [r for r in everyone if r["grade"].upper() in want]
         counts = {
             g: sum(1 for r in rows if r["grade"] == g) for g in ("A", "B", "N", "unresolved") if g.upper() in want
         }
-        keys = GENE_COLUMNS if full else COMPACT_GENE
-        out = [_clip(r, keys, 2000 if full else 300) | _table_side(cfg, r) for r in rows[: max(1, min(int(top), 2000))]]
+        final = {g: sum(1 for r in rows if r["final_grade"] == g) for g in ("A", "B", "N", "unresolved")}
+        keys = (*GENE_COLUMNS, "verified", "final_grade", "verdict_reason") if full else COMPACT_GENE
+        out = [{k: v for k, v in (_clip(r, keys, 2000 if full else 300) | _table_side(cfg, r)).items()
+                if v != "" or k not in ("verified", "verdict_reason")} for r in rows[: max(1, min(int(top), 2000))]]  # fmt: skip
         noted = [r["gene"] for r in out if r.get("table_note")]
-        return {"curation_id": curation_id, "file": str(d / "genes.csv"), "counts": counts, "rows": out} | (
-            {"table_notes": noted} if noted else {}
-        )
+        check = verify.summary(everyone)
+        note = ({"note": f"{len(check['unverified_A'])} A genes were not read in their papers: call verify_genes "
+                         "and record_verdicts, or call them A genes not checked in their papers"}
+                if check["unverified_A"] else {})  # fmt: skip
+        return {"curation_id": curation_id, "file": str(d / "genes.csv"), "counts": counts, "final_counts": final,
+                "verification": check, "rows": out} | ({"table_notes": noted} if noted else {}) | note  # fmt: skip
 
 
 @tool(server)
@@ -575,19 +590,108 @@ def get_evidence(curation_id: str, gene: str = "", pmid: str = "", grades: str =
                 "rows": [_clip(r, COMPACT_SENTENCE) for r in rows[off : off + lim]]}  # fmt: skip
 
 
+def _verify_context(cfg, d):
+    """The loaded corpus (its reader and gene table) and the curation's genes and sentences."""
+    from .curate import read_csv
+
+    index = _index(cfg)
+    loaded = _loaded(str(index.root), index.fingerprint())
+    return loaded, read_csv(d / "genes.csv"), read_csv(d / "sentences.csv")
+
+
 @tool(server)
-def evaluate(curation_id: str, reference: str = "") -> dict[str, Any]:
-    """Score a curation against a graded reference (default: the curator review of 2026-11-04, confirmed by Dr.
-    Chen: 15 A, of them 10 ocular and 5 syndromic, 7 B, 2 N). Returns A recall (all, ocular, syndromic), the B
-    genes listed apart (B or not listed, never A), the N genes listed, the A genes outside the reference, the
-    pass flags, and the curation's time, calls, tokens and cost."""
-    from . import evaluate as ev
+def verify_genes(curation_id: str, grades: str = "A", genes: str = "", offset: int = 0) -> dict[str, Any]:
+    """Read a completed curation's A genes in their papers yourself, a page at a time (call again with
+    offset=next_offset until it is null). Per gene: the sentence its grade rests on inside its passage (the
+    sentences around it in its paper; the claim is marked), the ids of its other claim sentences (other_claims:
+    read_passage opens them), RetiGene's record of the gene (status,
+    inheritance per phenotype, named diseases, and the conflict when it lists the gene as recessive only or
+    discarded), the corpus' counter-evidence (how many sentences state the gene's inheritance as recessive or
+    dominant, naming the gene or in papers whose title names it, with examples), and the curation's own reading
+    (curation_reading). `how` (on the first page) says what to decide; then call record_verdicts with every
+    gene. `grades`: the curation grades to read (default A; A,B also
+    reads the B genes); `genes`: comma-separated symbols, to read only those."""
+    from . import verify
+
+    cfg = Settings.from_env()
+    with _call():
+        d = _completed(cfg, curation_id)
+        loaded, rows, sentences = _verify_context(cfg, d)
+        want = {g.strip().upper() for g in grades.split(",") if g.strip()} or {"A"}
+        only = {g.strip().upper() for g in genes.split(",") if g.strip()}
+        rows = [r for r in rows if r["grade"].upper() in want and (not only or r["gene"].upper() in only)]
+        if not rows:
+            raise ValueError(f"curation {curation_id} has no gene graded {', '.join(sorted(want))}"
+                             + (f" among {genes}" if only else ""))  # fmt: skip
+        reader, table, hgnc = loaded.reader(), loaded.gene_table, loaded.hgnc
+        by_gene: dict[str, list[dict]] = {}
+        for s in sentences:
+            by_gene.setdefault(s["gene"], []).append(s)
+        packets = []
+        for r in rows:
+            records = table.resolve(r["gene"], hgnc)["records"] if table is not None else []
+            names = list(dict.fromkeys([r["gene"], *hgnc.names(r["gene"])]))
+            packets.append(verify.packet(reader, r, by_gene.get(r["gene"], []), names,
+                                         verify.record_line(table, records)))  # fmt: skip
+        off = max(0, int(offset))
+        if off >= len(packets):
+            raise ValueError(f"offset {off} is past the last of {len(packets)} genes")
+        how = {"how": verify.HOW} if off == 0 else {}  # read once, on the first page
+        got, nxt = verify.page(packets, off, verify.PAGE_CHARS - len(json.dumps(how)))
+        verify.mark_shown(d, [g["gene"] for g in got])
+        kept = verify.read_verdicts(d)
+        return {"curation_id": curation_id, "total": len(packets), "offset": off, "next_offset": nxt,
+                "genes": got, "recorded": {g["gene"]: kept[g["gene"]]["verdict"] for g in got if g["gene"] in kept},
+                } | how  # fmt: skip
+
+
+@tool(server)
+def record_verdicts(curation_id: str, verdicts: list[dict[str, str]]) -> dict[str, Any]:
+    """Keep your verdicts on a curation's genes after reading them with verify_genes: one item per gene,
+    {gene, verdict, sentence_id, quote, reason}. verdict: 'confirmed' (the grade stands), 'downgrade_B' or
+    'downgrade_N' (never a raise). sentence_id: the corpus sentence your verdict rests on (an id verify_genes,
+    search_sentences or read_passage gave); quote: that sentence's words, copied verbatim (checked); reason:
+    one sentence. Only a gene verify_genes has shown you takes a verdict. A refused item comes back with why;
+    send it again corrected. A later verdict on a gene replaces the earlier one. Returns the final grades: confirmed_A, unverified_A and the genes taken down."""
+    from . import verify
     from .curate import read_csv
 
     cfg = Settings.from_env()
     with _call():
         d = _completed(cfg, curation_id)
-        out = ev.score(read_csv(d / "genes.csv"), ev.load_reference(reference))
+        rows = read_csv(d / "genes.csv")
+        index = _index(cfg)
+        reader = _loaded(str(index.root), index.fingerprint()).reader()
+        ok, refused = verify.check_verdicts(verdicts, {r["gene"]: r["grade"] for r in rows}, reader,
+                                            verify.shown_genes(d))  # fmt: skip
+        merged = verify.write_verdicts(d, ok) if ok else verify.read_verdicts(d)
+        final = verify.final_rows(rows, merged)
+        return {"curation_id": curation_id, "accepted": sorted(ok), "refused": refused,
+                "final_counts": {g: sum(1 for r in final if r["final_grade"] == g) for g in ("A", "B", "N")},
+                **verify.summary(final)}  # fmt: skip
+
+
+@tool(server)
+def evaluate(curation_id: str, reference: str = "") -> dict[str, Any]:
+    """Score a curation against a graded reference (default: the curator review of 2026-11-04, confirmed by Dr.
+    Chen: 15 A, of them 10 ocular and 5 syndromic, 7 B, 2 N). Returns A recall (all, ocular, syndromic), the B
+    genes listed apart (B or not listed, never A), the N genes listed, the A genes outside the reference, the
+    pass flags, and the curation's time, calls, tokens and cost; after record_verdicts, the same score of the
+    final grades (after_verdicts)."""
+    from . import evaluate as ev
+    from .curate import read_csv
+
+    cfg = Settings.from_env()
+    with _call():
+        from . import verify
+
+        d = _completed(cfg, curation_id)
+        ref = ev.load_reference(reference)
+        rows = read_csv(d / "genes.csv")
+        out = ev.score(rows, ref)
+        if verdicts := verify.read_verdicts(d):
+            final = [r | {"grade": r["final_grade"]} for r in verify.final_rows(rows, verdicts)]
+            out["after_verdicts"] = ev.score(final, ref) | {"verdicts": len(verdicts)}
         (d / "evaluation.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         cur = json.loads((d / "curation.json").read_text(encoding="utf-8"))
         return {"curation_id": curation_id, **out, "curation_total": cur["total"], "models": cur["models"]}

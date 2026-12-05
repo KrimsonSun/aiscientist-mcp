@@ -12,7 +12,10 @@ sentence before and after it. Two things it does not see:
 
 So every gene the review grades A is read once more, by the review model: each sentence that meets A,
 inside its passage (the sentences around it in its paper), and the corpus' statements of the gene's
-inheritance, counted and sampled. Two readings: the A becomes B (``grading.grade_gene``) only when both
+inheritance, counted and sampled: recessive and dominant wording, in sentences that name the gene and in
+papers whose title names it (``SourceReader.inheritance``). Carriers without the disease are not counted
+against a claim: in a dominant family they are incomplete penetrance, common in haploinsufficiency (0.0.8
+first counted them, and three of the 15 reference A genes became B). Two readings: the A becomes B (``grading.grade_gene``) only when both
 find the claim contested or not stated for this gene; it stands when one confirms it, or when no reading
 can be read. It never raises a grade.
 """
@@ -48,14 +51,17 @@ DOMINANT = re.compile(
     r"autosomal[- ]dominant|\bdominant(?:ly)?\b(?![- ]?negative)|\bde novo\b|\badRP\b",
     re.I,
 )
+# Each kind of inheritance statement, and the words the request shows for it.
+KINDS = (("recessive", RECESSIVE, "autosomal recessive, biallelic, homozygous, compound heterozygous"),
+         ("dominant", DOMINANT, "autosomal dominant, dominant, de novo"))  # fmt: skip
 
 SOURCE_CHECK_SYSTEM = """You are a careful curator of inherited eye disease genetics doing a SOURCE CHECK. You judge ONLY from the text given; never use prior knowledge about the gene.
 
-A first curation graded ONE GENE "A": the corpus states that a heterozygous loss-of-function allele of this gene (one lost copy, haploinsufficiency, reduced dosage) causes a human retinal or ocular disease, or a syndrome with an eye disease. You see the sentences that grade rests on, each inside its passage (the sentences around it in its paper; the claim is marked >>), and how the rest of the corpus states the gene's inheritance: how many sentences name the gene with recessive wording and with dominant wording, with examples.
+A first curation graded ONE GENE "A": the corpus states that a heterozygous loss-of-function allele of this gene (one lost copy, haploinsufficiency, reduced dosage) causes a human retinal or ocular disease, or a syndrome with an eye disease. You see the sentences that grade rests on, each inside its passage (the sentences around it in its paper; the claim is marked >>), and how the rest of the corpus states the gene's inheritance: how many sentences state it with recessive wording and with dominant wording, with examples. An example marked [names GENE] names the gene; one marked [paper on GENE] comes from a paper whose title names the gene but does not name it itself, so it may be about another gene or the disease in general: it counts only when it plainly speaks of this gene's disease.
 
 Decide whether the A holds:
 - "confirmed": at least one claim, read in its passage, states that loss of ONE copy of THIS gene causes the human eye disease it names, as the authors' finding or as established knowledge, and nothing below undoes it.
-- "contested": the claim is stated, but one of these undoes it: (a) its own passage says the disease needs both alleles, that carriers of one allele are unaffected or have only a subclinical or debated finding, that HI is under debate, or that no dominant case is expected; or (b) a corpus sentence shown states THE SAME disease the claim names (the same disease name, or the claim's whole disease spectrum) as recessive (biallelic, homozygous, compound heterozygous) for this gene, and no sentence shown ties that disease to carriers of one allele. A recessive disease of the same gene that has a different name is a DIFFERENT disease, even when it is related, similar or overlapping (dominant optic atrophy from haploinsufficiency beside a recessive syndrome with optic atrophy; a dominant macular dystrophy beside a recessive macular phenotype with another name): recessive and dominant forms side by side are common and do not undo the claim.
+- "contested": the claim is stated, but one of these undoes it: (a) its own passage says the disease needs both alleles, that carriers of one allele have at most a subclinical or debated finding (no carrier has the disease itself), that HI is under debate, or that no dominant case is expected; or (b) a corpus sentence shown states THE SAME disease the claim names (the same disease name, or the claim's whole disease spectrum) as recessive (biallelic, homozygous, compound heterozygous) for this gene, and no sentence shown ties that disease to carriers of one allele. Carriers without the disease in families where other carriers of one allele have it (incomplete or variable penetrance, asymptomatic carriers in a dominant family) do NOT undo the claim: penetrance is often incomplete in haploinsufficiency. A recessive disease of the same gene that has a different name is a DIFFERENT disease, even when it is related, similar or overlapping (dominant optic atrophy from haploinsufficiency beside a recessive syndrome with optic atrophy; a dominant macular dystrophy beside a recessive macular phenotype with another name): recessive and dominant forms side by side are common and do not undo the claim.
 - "not_stated": read in its passage, no claim sentence is the authors' statement that loss of one copy of THIS gene causes a human eye disease: the sentence is the title of a cited paper or an entry of the reference list (author names, journal, volume or year around it), the dosage wording is about another gene, a deletion of a region, an isoform, a cell or animal model, it only lists the kinds of variants reported ("missense variants and haploinsufficiency have been reported"), or the disease named is not an eye disease.
 
 Return ONLY JSON: {"verdict": "confirmed" | "contested" | "not_stated", "reason": one or two sentences citing the PMIDs and what in the text decides it, "sentence_id": the id of the one sentence the verdict rests on most, "quote": that sentence copied VERBATIM}"""
@@ -71,14 +77,17 @@ class SourceReader:
         self.titles = titles or {}
         self.is_reference = is_reference or (lambda q, prev="", nxt="": False)
         self.pos = {str(s.get("sid") or ""): i for i, s in enumerate(sentences)}
-        self.recessive: list[int] = []
-        self.dominant: list[int] = []
+        self.kinds: dict[str, list[int]] = {kind: [] for kind, _, _ in KINDS}
         for i, s in enumerate(sentences):
             t = fold(str(s.get("text") or ""))
-            if RECESSIVE.search(t):
-                self.recessive.append(i)
-            if DOMINANT.search(t):
-                self.dominant.append(i)
+            for kind, rx, _ in KINDS:
+                if rx.search(t):
+                    self.kinds[kind].append(i)
+
+    def text_of(self, sid: str) -> str:
+        """The text of the corpus sentence ``sid`` ('' when the corpus has none)."""
+        i = self.pos.get(sid)
+        return self._text(i) if i is not None else ""
 
     def _text(self, i: int) -> str:
         return str(self.sentences[i].get("text") or "")
@@ -101,32 +110,50 @@ class SourceReader:
         return [(str(self.sentences[j].get("sid") or ""), self._text(j)) for j in range(lo, hi + 1)]
 
     def inheritance(self, names: Iterable[str], prefer: Iterable[str] = (), limit: int = EXAMPLES) -> dict:
-        """How the corpus states the inheritance of the gene written as ``names``: per kind (recessive,
-        dominant), the count of sentences and papers naming it with that wording, and up to ``limit``
-        examples (the papers in ``prefer`` first, then one per paper in corpus order; no reference-list
-        entries)."""
+        """How the corpus states the inheritance of the gene written as ``names``, per kind (recessive,
+        dominant): ``sentences`` and ``papers``, the sentences of that kind naming the gene and their papers;
+        ``in_papers_on_gene``, the further sentences of that kind in papers whose title names the gene; and
+        up to ``limit`` examples ``(sid, pmid, text, how)``, ``how`` "names" or "paper". Examples name the
+        gene first (the papers in ``prefer`` first, then one per paper in corpus order), then come from the
+        papers on the gene, one per paper; never a reference-list entry."""
         names = sorted({n for n in names if n}, key=len, reverse=True)
         if not names:
             return {}
         rx = re.compile(r"(?<![A-Za-z0-9-])(?:" + "|".join(map(re.escape, names)) + r")(?![A-Za-z0-9])")
+        on_gene = {p for p, title in self.titles.items() if rx.search(str(title or ""))}
         prefer = set(prefer)
         out = {}
-        for kind, rows in (("recessive", self.recessive), ("dominant", self.dominant)):
+        for kind, rows in self.kinds.items():
             hits = [i for i in rows if rx.search(self._text(i))]
+            named = set(hits)
+            near = [i for i in rows if i not in named and self._pmid(i) in on_gene]
             usable = [i for i in hits if not self._is_ref(i)]
             first = [i for i in usable if self._pmid(i) in prefer]
-            seen: set[str] = set()
-            rest = []
-            for i in usable:
-                if i not in first and self._pmid(i) not in seen:
-                    seen.add(self._pmid(i))
-                    rest.append(i)
-            picked = (first[: max(1, limit // 2)] + rest)[:limit]
+            picked = first[: max(1, limit // 2)] + self._one_per_paper(usable, skip=set(first))
+            picked = [(i, "names") for i in picked[:limit]]
+            if len(picked) < limit:
+                more = self._one_per_paper([i for i in near if not self._is_ref(i)], prefer=prefer)
+                picked += [(i, "paper") for i in more[: limit - len(picked)]]
             out[kind] = {
                 "sentences": len(hits),
                 "papers": len({self._pmid(i) for i in hits}),
-                "examples": [(str(self.sentences[i].get("sid") or ""), self._pmid(i), self._text(i)) for i in picked],
+                "in_papers_on_gene": len(near),
+                "examples": [
+                    (str(self.sentences[i].get("sid") or ""), self._pmid(i), self._text(i), how) for i, how in picked
+                ],
             }
+        return out
+
+    def _one_per_paper(
+        self, rows: list[int], skip: set[int] = frozenset(), prefer: set[str] = frozenset()
+    ) -> list[int]:
+        """One row per paper, the papers in ``prefer`` first, then corpus order."""
+        seen: set[str] = set()
+        out = []
+        for i in sorted(rows, key=lambda i: (self._pmid(i) not in prefer, i)):
+            if i not in skip and self._pmid(i) not in seen:
+                seen.add(self._pmid(i))
+                out.append(i)
         return out
 
     def _is_ref(self, i: int) -> bool:
@@ -170,13 +197,15 @@ class SourceReader:
                 lines.append(f"  {mark} {sid}  {text[:MAX_CHARS]}")
                 shown.append(text)
         inh = self.inheritance(names, prefer={str(c.get("pmid")) for c in claims})
-        lines += ["", f"INHERITANCE STATEMENTS IN THE CORPUS for {gene} (sentences naming it):"]
-        for kind, words in (("recessive", "autosomal recessive, biallelic, homozygous, compound heterozygous"),
-                            ("dominant", "autosomal dominant, dominant, de novo")):  # fmt: skip
-            got = inh.get(kind) or {"sentences": 0, "papers": 0, "examples": []}
-            lines.append(f"- {kind} wording ({words}): {got['sentences']} sentences in {got['papers']} papers.")
-            for sid, pmid, text in got["examples"]:
-                lines.append(f"    {sid} (PMID {pmid})  {text[:MAX_CHARS]}")
+        lines += ["", f"INHERITANCE STATEMENTS IN THE CORPUS for {gene}:"]
+        for kind, _, words in KINDS:
+            got = inh.get(kind) or {"sentences": 0, "papers": 0, "in_papers_on_gene": 0, "examples": []}
+            lines.append(f"- {kind} wording ({words}): {got['sentences']} sentences naming {gene} in "
+                         f"{got['papers']} papers; {got['in_papers_on_gene']} more in papers whose title names it.")  # fmt: skip
+            for sid, pmid, text, how in got["examples"]:
+                lines.append(
+                    f"    {sid} (PMID {pmid}) [{'names' if how == 'names' else 'paper on'} {gene}]  {text[:MAX_CHARS]}"
+                )
                 shown.append(text)
         return [{"role": "system", "content": SOURCE_CHECK_SYSTEM}, {"role": "user", "content": "\n".join(lines)}], (
             "\n".join(shown)
@@ -232,5 +261,5 @@ def parse_source_check(text: str, shown: str = "") -> dict[str, Any] | None:
 
 def fingerprint_parts() -> list[str]:
     """What a stored result of this check depends on, for the curation's rules digest."""
-    return [SOURCE_CHECK_SYSTEM, RECESSIVE.pattern, DOMINANT.pattern,
+    return [SOURCE_CHECK_SYSTEM, *(rx.pattern for _, rx, _ in KINDS),
             f"{PASSAGE_BEFORE},{PASSAGE_AFTER},{MAX_CLAIMS},{EXAMPLES},{MAX_CHARS},{READINGS}"]  # fmt: skip

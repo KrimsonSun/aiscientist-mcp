@@ -17,10 +17,12 @@ sentence, each with a verbatim quote, PMID and page.
 | `read_passage` | `pmid`, `chunk` | the whole passage with its citation, title and DOI |
 | `submit_curation` | `question`, `terms`, `estimate_only`, `max_cost_usd`, `rerun` | `curation_id`, `state`; when COMPLETED the A and B genes and the run's time, calls, tokens and cost. `estimate_only`: genes, calls, tokens and cost, no model call |
 | `curation_status` | `curation_id` | `state`, model calls so far; when COMPLETED as above |
-| `get_genes` | `curation_id`, `grades`, `top`, `full` | the gene table: grade, phenotype, quote with PMID, page and sentence id, what the rules changed, the reading of an A's claim in its paper (`source_check`), and what RetiGene has on the gene (`retigene`, `table_note`) |
+| `get_genes` | `curation_id`, `grades`, `top`, `full` | the gene table: the grade after the agent's reading (`final_grade`, `verified`, `verdict_reason`) and the curation's, phenotype, quote with PMID, page and sentence id, what the rules changed, the reading of an A's claim in its paper (`source_check`), and what RetiGene has on the gene (`retigene`, `table_note`); `verification` names the A genes the agent confirmed, did not read and took down |
+| `verify_genes` | `curation_id`, `grades`, `genes`, `offset` | for the agent to read the A genes itself, a page at a time: each gene's claim inside its passage, the ids of its other claim sentences, RetiGene's record, the corpus' counter-evidence and the curation's own reading; `how` (first page) says what to decide |
+| `record_verdicts` | `curation_id`, `verdicts` | keeps the agent's verdict on each gene (`confirmed`, `downgrade_B`, `downgrade_N`, with the sentence it rests on quoted verbatim and a reason); `accepted`, `refused` with why, and the final counts |
 | `get_evidence` | `curation_id`, `gene`, `pmid`, `grades`, `offset`, `limit` | the sentence table: every sentence read for a gene, with the checks behind its grade |
-| `evaluate` | `curation_id`, `reference` | A recall (all, ocular, syndromic), B listed apart, N listed, pass flags, against the curator reference |
-| `write_report` | `curation_id` | `report.md`: the A genes, the B genes apart, the run |
+| `evaluate` | `curation_id`, `reference` | A recall (all, ocular, syndromic), B listed apart, N listed, pass flags, against the curator reference; `after_verdicts`, the same on the final grades |
+| `write_report` | `curation_id` | `report.md`: the A genes (those the agent confirmed, and apart those it did not read), the B genes apart, the agent's downgrades with their reasons, the run |
 | `list_curations` | none | `curations` |
 
 **The gene table** (`get_gene`, `find_genes`) is a RetiGene release file, `Full_gene_table_v<version>.tsv`,
@@ -88,15 +90,37 @@ sentence grading of #99 (Ziyao Ma, rules revision 17):
    gene the gene table lists as autosomal recessive only, or discarded, is graded B, and `code_adjusted`
    names the record. Then the review model reads the claim again in its paper (`source_check`): each
    sentence that meets A inside its passage (four sentences before and after it in its paper), beside the
-   corpus' statements of the gene's inheritance (the sentences that name it with recessive and with
-   dominant wording, counted, five of each shown). The scan of step 1 never reads those statements: in
-   RetiGene 541 sentences name ABCA4 with recessive wording and 3 with "haploinsufficiency". The claim is
-   read twice. When both readings find it contested (its passage says the disease needs both alleles,
-   carriers are unaffected or HI is debated, or a corpus sentence states the same disease as recessive) or
+   corpus' statements of the gene's inheritance (the sentences with recessive and with dominant wording
+   that name it, and those in papers whose title names it, marked apart; counted, five of each shown). The
+   scan of step 1 never reads those statements: in RetiGene 541 sentences name ABCA4 with recessive wording
+   and 3 with "haploinsufficiency". The claim is read twice. When both readings find it contested (its
+   passage says the disease needs both alleles, carriers have at most a subclinical or debated finding or HI
+   is debated, or a corpus sentence states the same disease as recessive) or
    not stated for the gene (a cited title or reference entry, another gene's or a region's dosage, a list
    of the variant kinds reported), the A becomes B and `code_adjusted` gives the reason; one confirming
    reading keeps the A. `source_check` in the gene table holds the verdict and its reason. Without a gene
-   table only the source check bounds the A.
+   table only the source check bounds the A. Carriers without the disease in a family where other carriers
+   have it do not undo a claim: that is incomplete penetrance, common in haploinsufficiency (PRPF31, OPA1).
+
+**The agent reads the A genes itself** (`verify_genes`, `record_verdicts`). The curation is one fixed
+pipeline; after it the agent goes back to the papers. `verify_genes` gives each A gene, a page at a time:
+the sentence the grade quotes inside its passage (two sentences either side in its paper), the ids of the
+gene's other claim sentences, which `read_passage` opens, RetiGene's record of the gene (status, inheritance
+per phenotype, named diseases, and the conflict when it lists the gene as recessive only or discarded), the
+corpus' counter-evidence (sentences stating the gene's inheritance as recessive or dominant, naming it or in
+papers whose title names it, counted, two of each shown) and the curation's own reading. A page stays under
+11,000 characters, so the 15 A genes of the test take six pages. The agent may search further, then calls
+`record_verdicts` with a verdict per gene: `confirmed` (one plain claim of the authors that loss of one copy
+of this gene causes an eye disease, or a syndrome with one, and nothing shown undoes it), `downgrade_B`
+(every claim hedged, or one undone by its passage, by a recessive statement of the same disease or by a
+RetiGene record that is recessive only or discarded) or `downgrade_N` (no claim is the authors' statement
+about this gene). Each verdict rests on a sentence the agent quotes; the server checks the quote verbatim
+against that sentence, refuses a verdict that would raise a grade, and takes a verdict only on a gene
+`verify_genes` has shown (in a test run an agent read three of six pages and confirmed the other seven genes
+from the quotes of `get_genes`). The verdicts are kept beside the
+curation (`verdicts.json`), and `get_genes`, `evaluate` and `write_report` give each gene's grade after them
+(`final_grade`); an A gene with no verdict is `unverified`, and the server's instructions tell the agent to
+call it an A not checked in its paper.
 
 **Which names are genes.** A name in a sentence is a gene when HGNC lists it as an approved symbol, a
 previous symbol or an alias of one gene, and it is not an abbreviation of this field (ERG, RPE, OCT, ...;
@@ -242,4 +266,30 @@ the complete of haploinsufficient genes in RetiGene papers", with no terms and a
   phenotype with another name, read as the same disease). With two readings and the same-disease rule, CFH,
   PAX2 and SHH each had one reading against them in some run, and the other kept them A.
 
-The offline tests use a stand-in model and embedder (`offline-test`): 44 tests, about 10 s.
+
+**0.0.8, the agent's own reading** (the lab's index, RetiGene v1.15, Claude Haiku 5.5 for the curation's readers
+and as the agent, `eval/agent_eval.py` with the user's question "What is the complete of haploinsufficient genes
+in RetiGene papers"; 2026-12-04). Each curation reuses run 1's reply cache of 0.0.7, so only the source check
+is read again; each agent works on a copy of one curation and reuses it when it asks the same terms.
+
+| Run | A genes, curation | A genes after the agent's verdicts | A outside the reference | Pages read | Agent turns | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| curation, gene table | 15/15 | | none | | | $0.02 |
+| curation, no gene table | 15/15 | | FSCN2 | | | $0.03 |
+| 3 agents, gene table | 15/15 | 15/15 in all three | none | 6 of 6 | 10-13 | $0.017-0.020 |
+| 1 agent, no gene table | 15/15 | 14/15 (PRPH2 to B) | FSCN2 | 6 of 6 | 10 | $0.018 |
+
+- The 7 B genes stay apart in every run and no agent raised one; ABCA4 and FSCN2 are B by their RetiGene
+  record with the table, CLN8 N, YAP1 B.
+- PRPH2: the agent without the table read a hedged neighbour of the quoted claim ("is believed to be the
+  underlying mechanism") and a paper that names a dominant-negative mechanism beside haploinsufficiency, and
+  took it to B; the curator grades it A. In three earlier runs with the same rules it stayed A.
+- FSCN2 without the gene table: its paper states haploinsufficiency for its variant, and only RetiGene's
+  record says the gene was discarded, so the agent confirms it too.
+- Counting the corpus' statements of unaffected carriers as counter-evidence was tried and dropped: the
+  curation took OPA1, PRPF31 and PRPF4 to B (12/15), and agents took SHH and OTX2 to B, all on carriers without
+  the disease in dominant families.
+- Before `record_verdicts` required the reading, one agent read three of six pages and confirmed the seven
+  genes it had not read from `get_genes`' quotes.
+
+The offline tests use a stand-in model and embedder (`offline-test`): 51 tests, about 10 s.

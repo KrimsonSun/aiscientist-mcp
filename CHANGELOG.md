@@ -55,6 +55,36 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## retigene-rag 0.0.8 - Unreleased
+
+### Added
+
+- retigene-rag 0.0.8: the agent reads the curation's A genes in their papers itself (`verify_genes`,
+  `record_verdicts`). Until now the agent restated `get_genes`: no step after the curation read a paper.
+  `verify_genes` gives, a page at a time, each A gene's claim inside its passage (two sentences either side,
+  the sentence the grade quotes first) with the ids of its other claim sentences, RetiGene's record of the
+  gene, the corpus' counter-evidence (sentences stating the gene's inheritance as recessive or dominant,
+  naming it or in papers whose title names it, counted, two of each shown) and the curation's own reading.
+  `record_verdicts` keeps one verdict per gene (`confirmed`, `downgrade_B`, `downgrade_N`) beside the
+  curation (`verdicts.json`), each resting on a sentence the agent quotes; a quote that is not in that
+  sentence verbatim, a verdict that would raise a grade, or a verdict on a gene `verify_genes` has not shown,
+  is refused with the reason.
+- `get_genes`, `evaluate` and `write_report` give each gene's grade after the agent's reading:
+  `final_grade`, `verified` (the verdict, or `unverified` for an A gene the agent has not read) and
+  `verdict_reason`; `get_genes` says how many A genes are unread, `evaluate` adds `after_verdicts` (the score
+  on the final grades), and the report keeps the A genes not read again apart and lists each downgrade with
+  its reason.
+- The source check (0.0.7) also sees the recessive and dominant statements in papers whose title names the
+  gene, marked apart from the sentences that name it. Rules revision 19.
+
+### Changed
+
+- The source check's rule that undoes a claim when carriers of one allele are unaffected now holds only
+  when no carrier has the disease (at most a subclinical or debated finding). Carriers without the disease
+  in a family where other carriers have it are incomplete penetrance, common in haploinsufficiency, and do
+  not undo the claim. Counting the corpus' statements of unaffected carriers as counter-evidence was tried
+  for this release and dropped: it took OPA1, PRPF31 and PRPF4, A genes of the curator reference, to B.
+
 ## retigene-rag 0.0.7 - Unreleased
 
 ### Fixed

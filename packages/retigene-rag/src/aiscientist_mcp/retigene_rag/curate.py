@@ -38,7 +38,7 @@ from . import corpus as C
 from . import model as M
 
 PROPERTY = "haploinsufficiency"
-RULES_REVISION = 18  # the sentence-curation rules of RCHENLAB/AiScientist #99; 18: the A bounds of 0.0.7
+RULES_REVISION = 19  # the sentence-curation rules of RCHENLAB/AiScientist #99; 18: the A bounds of 0.0.7; 19: inheritance statements in papers on the gene, incomplete penetrance
 READINGS_SINCE = "0.0.2"  # the first version that merges a gene's two readings as this one does
 MAX_TERMS = 12
 REQUEST_COLUMNS = ("term", "kind", "source", "n_sentences")

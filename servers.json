@@ -156,10 +156,10 @@
       "server": "retigene-rag",
       "category": "literature",
       "package": "aiscientist-mcp-retigene-rag",
-      "version": "0.0.7",
+      "version": "0.0.8",
       "description": "MCP server: answer a gene-property question from the RetiGene papers, with a verbatim quote, PMID and page per gene",
       "entry_point": "retigene-rag-mcp",
-      "image": "ghcr.io/lijinbio/mcp-retigene-rag:0.0.7",
+      "image": "ghcr.io/lijinbio/mcp-retigene-rag:0.0.8",
       "path": "packages/retigene-rag",
       "tools": [
         {
@@ -192,11 +192,19 @@
         },
         {
           "name": "get_genes",
-          "description": "The gene table of a curation, A first, then B, then N and unresolved: gene, grade, phenotype kind and"
+          "description": "The gene table of a curation, its final A genes first, then B, then N and unresolved: gene, final_grade"
         },
         {
           "name": "get_evidence",
           "description": "The sentence table of a curation: one row per sentence read for a gene, with the checks behind its grade"
+        },
+        {
+          "name": "verify_genes",
+          "description": "Read a completed curation's A genes in their papers yourself, a page at a time (call again with"
+        },
+        {
+          "name": "record_verdicts",
+          "description": "Keep your verdicts on a curation's genes after reading them with verify_genes: one item per gene,"
         },
         {
           "name": "evaluate",

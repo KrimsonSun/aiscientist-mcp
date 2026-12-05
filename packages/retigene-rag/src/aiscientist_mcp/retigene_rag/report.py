@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .curate import read_csv
+from .verify import final_rows, read_verdicts
 
 KINDS = {"retinal": "retinal", "other_ocular": "other ocular", "syndromic_with_eye": "syndrome with an eye disease"}
 
@@ -27,9 +28,12 @@ def _table(rows: list[dict]) -> list[str]:
 
 def write(d: Path) -> tuple[Path, str]:
     cur = json.loads((d / "curation.json").read_text(encoding="utf-8"))
-    genes = read_csv(d / "genes.csv")
-    a = [r for r in genes if r["grade"] == "A"]
-    b = [r for r in genes if r["grade"] == "B"]
+    verdicts = read_verdicts(d)
+    genes = final_rows(read_csv(d / "genes.csv"), verdicts)
+    a = [r for r in genes if r["final_grade"] == "A" and r["verified"] != "unverified"]
+    unread = [r for r in genes if r["verified"] == "unverified"]
+    b = [r for r in genes if r["final_grade"] == "B"]
+    down = [r for r in genes if r["final_grade"] != r["grade"]]
     t = cur["total"]
     idx = cur.get("index") or {}
     where = f"{idx['dataset']} {idx['version']}" if idx.get("version") else idx.get("fingerprint", "")
@@ -42,10 +46,15 @@ def write(d: Path) -> tuple[Path, str]:
         "from its own sentences: A, stated without a hedge for a retinal or ocular disease or a syndrome with one; "
         "B, hedged, contested, or one of several mechanisms; N, not supported.",
         "",
-        f"## Genes graded A ({len(a)})",
+        f"## Genes graded A ({len(a)})" if verdicts else f"## Genes graded A ({len(unread)})",
         "",
-        *(_table(a) if a else ["None."]),
+        *((_table(a) if a else ["None."]) if verdicts else (_table(unread) if unread else ["None."])),
         "",
+        *(
+            [f"## Genes graded A, not read again in their papers ({len(unread)})", "", *_table(unread), ""]
+            if verdicts and unread
+            else []
+        ),
         f"## Genes graded B, listed apart ({len(b)})",
         "",
         *(_table(b) if b else ["None."]),
@@ -53,6 +62,15 @@ def write(d: Path) -> tuple[Path, str]:
         f"{cur['grades'].get('N', 0)} genes were graded N. `genes.csv` holds every gene with its reason; "
         "`sentences.csv` holds every sentence read, with the checks behind the grade.",
     ]
+    if verdicts:
+        lines += [
+            "",
+            f"The agent read {len(verdicts)} genes again in their papers, beside RetiGene's record and the "
+            "corpus' counter-evidence; the tables above give the grades after that reading."
+            + (" It took these down:" if down else " It confirmed every one it read."),
+            "",
+        ]
+        lines += [f"- {r['gene']}: {r['grade']} to {r['final_grade']}: {r.get('verdict_reason', '')}" for r in down]
     if cur.get("code_adjusted"):
         lines += ["", "Grades the rules changed after the review model's answer:", ""]
         lines += [f"- {g}: {why}" for g, why in sorted(cur["code_adjusted"].items())]

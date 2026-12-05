@@ -6,7 +6,8 @@ tools and instructions, and the curation it made is scored against the curator r
 The server is started over stdio, as an MCP client starts it, so this tests what Claude Code would see. It needs
 ANTHROPIC_API_KEY (ANTHROPIC_BASE_URL for a proxy) and the server's settings (RETIGENE_INDEX, AISCI_DATA_DIR,
 AISCI_EXECUTOR=inline, ...) in the environment. The report holds every tool call, the agent's tokens and cost, the
-curation's time, calls, tokens and cost, the score and the agent's final answer.
+curation's time, calls, tokens and cost, the score (after_verdicts: on the grades after the agent's own reading),
+what the agent's reading changed (verification) and its final answer.
 """
 
 import argparse
@@ -89,14 +90,14 @@ async def run(a) -> dict:
         k: sum(t.get(k, 0) for t in curation_total.values())
         for k in ("calls", "cached", "input_tokens", "output_tokens", "cost_usd", "seconds")
     }
-    a_genes = [r["gene"] for r in grades["rows"]]
+    a_genes = [r["gene"] for r in grades["rows"] if r.get("final_grade", r["grade"]) == "A"]
     named = sum(bool(re.search(r"\b" + re.escape(g) + r"\b", answer)) for g in a_genes)
     return {"question": a.question, "model": a.model, "effort": a.effort, "agent": {**use, "cost_usd": round(agent_cost, 4)},
             "curation": cur, "total_cost_usd": round(agent_cost + cur["cost_usd"], 4),
             "total_calls": use["calls"] + cur["calls"], "total_input_tokens": use["input_tokens"] + use["cache_write_tokens"]
             + use["cache_read_tokens"] + cur["input_tokens"], "total_output_tokens": use["output_tokens"] + cur["output_tokens"],
             "seconds": round(time.time() - t0), "tool_calls": log, "curation_id": cid,
-            "score": score, "answer": answer,
+            "score": score, "verification": grades.get("verification"), "answer": answer,
             "A_genes_named_in_answer": f"{named}/{len(a_genes)}"}  # fmt: skip
 
 
@@ -115,6 +116,8 @@ def main():
                      | {"agent_cost_usd": rep["agent"]["cost_usd"], "agent_turns": rep["agent"]["calls"], "curation": rep["curation"]}))  # fmt: skip
     print(json.dumps({k: s.get(k) for k in ("A_recall", "A_recall_ocular", "A_recall_syndromic", "A_missed",
                                             "B_listed_apart", "B_graded", "N_listed", "A_outside_reference", "passed")}))  # fmt: skip
+    if s.get("after_verdicts"):
+        print(json.dumps({"after_verdicts": s["after_verdicts"], "verification": rep["verification"]}))
 
 
 if __name__ == "__main__":

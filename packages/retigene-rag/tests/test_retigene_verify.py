@@ -172,7 +172,7 @@ def test_the_agent_reads_records_and_the_answer_follows(env, index):
                 off = got["next_offset"]
             packets = [g for p in pages for g in p["genes"]]
             how = pages[0]["how"]
-            assert [g["gene"] for g in packets] == a_genes and "Call record_verdicts with every gene" in how
+            assert [g["gene"] for g in packets] == a_genes and "call record_verdicts ONCE with every gene" in how
             assert "incomplete or variable penetrance" in how and "a syndrome with an eye disease" in how
             assert all("how" not in p for p in pages[1:])
             pax6 = next(g for g in packets if g["gene"] == "PAX6")
@@ -197,8 +197,15 @@ def test_the_agent_reads_records_and_the_answer_follows(env, index):
             rows = {r["gene"]: r for r in after["rows"]}
             assert rows["PAX6"]["verified"] == "confirmed" and rows[other]["final_grade"] == "B"
             assert after["rows"][0]["gene"] == "PAX6" and after["final_counts"]["A"] == len(a_genes) - 1
+            # retigene-rag 0.0.10: a step done again from the first page reads only the genes it has not judged
+            redo = (await c.call_tool("verify_genes", {"curation_id": cid})).structured_content
+            lines = {g["gene"]: g for g in redo["genes"]}
+            assert lines["PAX6"] == {"gene": "PAX6", "grade": "A", "recorded": "confirmed", "sentence_id": claim["id"]}
+            assert lines[other]["recorded"] == "downgrade_B" and "claims" not in lines[other]
+            assert redo["recorded_earlier"] == verify.STUB_NOTE and redo["next_offset"] is None
             again = (await c.call_tool("verify_genes", {"curation_id": cid, "genes": "PAX6"})).structured_content
-            assert again["recorded"] == {"PAX6": "confirmed"}
+            assert again["recorded"] == {"PAX6": "confirmed"} and again["genes"][0]["claims"]
+            assert "recorded_earlier" not in again
             ev = (await c.call_tool("evaluate", {"curation_id": cid})).structured_content
             assert ev["after_verdicts"]["verdicts"] == 2
             report = (await c.call_tool("write_report", {"curation_id": cid})).structured_content["markdown"]

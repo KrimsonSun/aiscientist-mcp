@@ -63,11 +63,14 @@ HOW = (
     "another gene, a deletion of a region, a cell or animal model, a non-eye disease). Not undoing a claim: a "
     "recessive form of the same gene with another disease name; carriers without the disease in a family where "
     "other carriers have it (incomplete or variable penetrance is common in haploinsufficiency). You may search "
-    "further (search_sentences, read_passage) before deciding. Call record_verdicts with every gene: gene, "
-    "verdict, the sentence_id the verdict rests on, that sentence's words copied verbatim as quote, and a "
-    "one-sentence reason; it keeps earlier verdicts, so you may also record each page's genes as you go. "
-    "Answer from get_genes after that."
+    "further (search_sentences, read_passage) before deciding. Read every page first, then call "
+    "record_verdicts ONCE with every gene: gene, verdict, the sentence_id the verdict rests on, that "
+    "sentence's words copied verbatim as quote, and a one-sentence reason. It keeps earlier verdicts: a gene "
+    "that already has one is listed on these pages as a line (recorded), not read again; genes=<symbol> "
+    "reads it again. Answer from get_genes after that."
 )
+STUB_NOTE = ("A gene with a recorded verdict is listed as a line, not read again: call verify_genes with "
+             "genes=<symbol> to read it again.")  # fmt: skip
 
 
 def _clip(text: str, limit: int = MAX_CHARS) -> str:
@@ -187,6 +190,14 @@ def packet(reader: SourceReader, row: dict[str, Any], sentences: list[dict[str, 
            "code_adjusted": _clip(row.get("code_adjusted", ""), MAX_READING), "claims": shown,
            "claim_sentences": len(ordered), "other_claims": others, "counter_evidence": counter} | record  # fmt: skip
     return {k: v for k, v in out.items() if v not in ("", None, [], 0)}
+
+
+def stub(row: dict[str, Any], verdict: dict[str, Any]) -> dict[str, Any]:
+    """A gene that already has a verdict, in a line: its grade, the verdict and the sentence it rests on. A
+    step sent back to be done again starts from the first page; it then reads only the genes it has not
+    judged (in a production run of 2026-12-06, the second attempt read and recorded ten genes again)."""
+    return {"gene": row["gene"], "grade": row["grade"], "recorded": verdict.get("verdict", ""),
+            "sentence_id": verdict.get("sentence_id", "")}  # fmt: skip
 
 
 def page(

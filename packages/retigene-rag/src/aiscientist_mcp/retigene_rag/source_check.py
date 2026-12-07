@@ -23,7 +23,7 @@ can be read. It never raises a grade.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from .corpus import SentenceHit, fold, nz
@@ -69,15 +69,21 @@ Return ONLY JSON: {"verdict": "confirmed" | "contested" | "not_stated", "reason"
 
 class SourceReader:
     """The corpus' sentences in order, to show a claim's passage and to count a gene's inheritance
-    statements. Built once per loaded corpus (a pass over every sentence with two patterns)."""
+    statements. Built once per loaded corpus (a pass over every sentence with two patterns), or over the
+    corpus' look-up (``lookup.Lookup.reader``), which gives ``pos`` and ``kinds`` ready-made and reads a
+    sentence only when it is asked for."""
 
-    def __init__(self, sentences: list[dict[str, Any]], titles: dict[str, str] | None = None,
-                 is_reference: Callable[[str, str, str], bool] | None = None):  # fmt: skip
+    def __init__(self, sentences: Sequence[dict[str, Any]], titles: dict[str, str] | None = None,
+                 is_reference: Callable[[str, str, str], bool] | None = None, *, pos: Any = None,
+                 kinds: dict[str, list[int]] | None = None):  # fmt: skip
         self.sentences = sentences
         self.titles = titles or {}
         self.is_reference = is_reference or (lambda q, prev="", nxt="": False)
-        self.pos = {str(s.get("sid") or ""): i for i, s in enumerate(sentences)}
-        self.kinds: dict[str, list[int]] = {kind: [] for kind, _, _ in KINDS}
+        self.pos = pos if pos is not None else {str(s.get("sid") or ""): i for i, s in enumerate(sentences)}
+        if kinds is not None:
+            self.kinds = {kind: list(kinds.get(kind, [])) for kind, _, _ in KINDS}
+            return
+        self.kinds = {kind: [] for kind, _, _ in KINDS}
         for i, s in enumerate(sentences):
             t = fold(str(s.get("text") or ""))
             for kind, rx, _ in KINDS:

@@ -55,6 +55,29 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## retigene-rag 0.0.10 - Unreleased
+
+### Fixed
+
+- retigene-rag 0.0.10: `verify_genes`, `record_verdicts` and `read_passage` no longer load the whole corpus
+  in every call. In AiScientist each call is its own Slurm job, and loading the 426,706 sentences and building
+  the reader took most of it: in a production run of 2026-12-06 the verify step made 26 calls in 24 minutes.
+  The first of them to run on an index writes a look-up into `RETIGENE_CACHE` (`lookup.py`: each sentence's
+  and passage's place in the index files, and the 27,419 sentences with recessive or dominant wording; 34 MB,
+  16 s on the lab's index), and later calls read only the lines they need. On the lab's index a call in a
+  fresh process: `verify_genes` 24.8 s to 5.1 s, `record_verdicts` 22.4 s to 2.2 s, `read_passage` 9.5 s
+  to 1.9 s on the Eye Server; in a Slurm job on HPC3, the container's start included, `verify_genes` 36 to
+  41 s to 7 s, `record_verdicts` 33 s to 3.3 s, `read_passage` 14 s to 3.0 s (the first `verify_genes`,
+  which builds the look-up on the lab's file system, 31 s). Their answers are unchanged: every passage, 20,000 sentences, the
+  passages around 5,000 of them and the counter-evidence of 20 genes compared with the loaded corpus.
+  `submit_curation` builds the look-up, so the verify step reads through it from its first call.
+- retigene-rag 0.0.10: a step done again reads only the genes it has not judged. `verify_genes` lists a gene
+  that already has a verdict as a line (its verdict and sentence), not its packet, unless `genes` names it.
+  In the production run the agent recorded its verdicts after every page, ran out of turns after four of six
+  pages, and the second attempt started from the first page again, reading and recording ten genes twice.
+- retigene-rag 0.0.10: `how` asks for one `record_verdicts` after the last page. It used to say "you may also
+  record each page's genes as you go", and the agent above did: 11 calls where one would do.
+
 ## retigene-rag 0.0.9 - Unreleased
 
 ### Fixed

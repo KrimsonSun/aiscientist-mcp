@@ -196,6 +196,11 @@ def read_passage(c: Corpus, pmid: str, chunk: int, manifest: dict | None = None)
     i = c.by_key.get(f"{str(pmid).strip()}:{int(chunk)}")
     if i is None:
         raise ValueError(f"no passage {pmid}:{chunk}")
-    p, m = c.passages[i], (manifest or {}).get(c.passages[i]["pmid"], {})
+    return passage_view(c.passages[i], manifest)
+
+
+def passage_view(p: dict, manifest: dict | None = None) -> dict:
+    """What read_passage returns for the passage ``p`` (pmid, chunk, page, text)."""
+    m = (manifest or {}).get(p["pmid"], {})
     return {"pmid": p["pmid"], "chunk": p["chunk"], "page": p["page"], "citation": m.get("citation", ""),
             "title": m.get("title", ""), "doi": m.get("doi", ""), "text": p["text"]}  # fmt: skip

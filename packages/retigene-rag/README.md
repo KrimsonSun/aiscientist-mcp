@@ -18,8 +18,8 @@ sentence, each with a verbatim quote, PMID and page.
 | `submit_curation` | `question`, `terms`, `estimate_only`, `max_cost_usd`, `rerun` | `curation_id`, `state`; when COMPLETED the A and B genes and the run's time, calls, tokens and cost. `estimate_only`: genes, calls, tokens and cost, no model call |
 | `curation_status` | `curation_id` | `state`, model calls so far; when COMPLETED as above |
 | `get_genes` | `curation_id`, `grades`, `top`, `full` | the gene table: the grade after the agent's reading (`final_grade`, `verified`, `verdict_reason`) and the curation's, phenotype, quote with PMID, page and sentence id, what the rules changed, the reading of an A's claim in its paper (`source_check`), and what RetiGene has on the gene (`retigene`, `table_note`); `verification` names the A genes the agent confirmed, did not read and took down |
-| `verify_genes` | `curation_id`, `grades`, `genes`, `offset` | for the agent to read the A genes itself, a page at a time: each gene's claim inside its passage, the ids of its other claim sentences, RetiGene's record, the corpus' counter-evidence and the curation's own reading; `how` (first page) says what to decide |
-| `record_verdicts` | `curation_id`, `verdicts` | keeps the agent's verdict on each gene (`confirmed`, `downgrade_B`, `downgrade_N`, with the sentence it rests on quoted verbatim and a reason); `accepted`, `refused` with why, and the final counts |
+| `verify_genes` | `curation_id`, `grades`, `genes`, `offset` | for the agent to read the A genes itself, a page at a time: each gene's claim inside its passage, the ids of its other claim sentences, RetiGene's record, the corpus' counter-evidence and the curation's own reading; `how` (first page) says what to decide. A gene that already has a verdict is a line (`recorded`), read again only when named in `genes` |
+| `record_verdicts` | `curation_id`, `verdicts` | once, after the last page: keeps the agent's verdict on each gene (`confirmed`, `downgrade_B`, `downgrade_N`, with the sentence it rests on quoted verbatim and a reason); `accepted`, `refused` with why, and the final counts |
 | `get_evidence` | `curation_id`, `gene`, `pmid`, `grades`, `offset`, `limit` | the sentence table: every sentence read for a gene, with the checks behind its grade |
 | `evaluate` | `curation_id`, `reference` | A recall (all, ocular, syndromic), B listed apart, N listed, pass flags, against the curator reference; `after_verdicts`, the same on the final grades |
 | `write_report` | `curation_id` | `report.md`: the A genes (those the agent confirmed, and apart those it did not read), the B genes apart, the agent's downgrades with their reasons, the run |
@@ -111,7 +111,7 @@ per phenotype, named diseases, and the conflict when it lists the gene as recess
 corpus' counter-evidence (sentences stating the gene's inheritance as recessive or dominant, naming it or in
 papers whose title names it, counted, two of each shown) and the curation's own reading. A page stays under
 11,000 characters, so the 15 A genes of the test take six pages. The agent may search further, then calls
-`record_verdicts` with a verdict per gene: `confirmed` (one plain claim of the authors that loss of one copy
+`record_verdicts` once, after the last page, with a verdict per gene: `confirmed` (one plain claim of the authors that loss of one copy
 of this gene causes an eye disease, or a syndrome with one, and nothing shown undoes it), `downgrade_B`
 (every claim hedged, or one undone by its passage, by a recessive statement of the same disease or by a
 RetiGene record that is recessive only or discarded) or `downgrade_N` (no claim is the authors' statement
@@ -121,7 +121,18 @@ against that sentence, refuses a verdict that would raise a grade, and takes a v
 from the quotes of `get_genes`). The verdicts are kept beside the
 curation (`verdicts.json`), and `get_genes`, `evaluate` and `write_report` give each gene's grade after them
 (`final_grade`); an A gene with no verdict is `unverified`, and the server's instructions tell the agent to
-call it an A not checked in its paper.
+call it an A not checked in its paper. A gene that already has a verdict is listed on later pages as a line
+(its verdict and sentence), not read again, unless `genes` names it: a step done again from the first page
+reads only the genes it has not judged.
+
+**Reading the corpus in each call.** `verify_genes`, `record_verdicts` and `read_passage` need a few
+sentences each, and in AiScientist every call is a new process. So the first of them to run on an index
+writes a look-up into `RETIGENE_CACHE` (`lookup/<key>/`, 34 MB for the lab's index, 16 s): each sentence's
+place in `sentences.jsonl`, each passage's in `chunks.jsonl`, and the 27,419 sentences with recessive or
+dominant wording whole. Later calls read only the lines they need; on the lab's index they return what the
+loaded corpus gives (every passage, 20,000 sentences and the counter-evidence of 20 genes compared). A
+`submit_curation` builds it, so the verify step reads through it from its first call. Without a writable
+cache folder the tools load the corpus as before.
 
 **Which names are genes.** A name in a sentence is a gene when HGNC lists it as an approved symbol, a
 previous symbol or an alias of one gene, and it is not an abbreviation of this field (ERG, RPE, OCT, ...;
@@ -184,7 +195,7 @@ cost is the platform's own figure.
 | `RETIGENE_CHECK_MODEL`, `RETIGENE_REVIEW_MODEL` | the two readers | `claude-haiku-5-5`, `claude-haiku-5-5` |
 | `RETIGENE_EFFORT`, `RETIGENE_CHECK_PASSES`, `RETIGENE_WORKERS` | Claude reasoning effort; readings per gene; genes graded at a time | `low`, `2`, `16` |
 | `RETIGENE_PRICE_IN`, `RETIGENE_PRICE_OUT` | USD per million tokens for a model outside the Claude price table | `0` |
-| `RETIGENE_CACHE` | model replies, kept across curations | `$AISCI_DATA_DIR/retigene-rag/cache` |
+| `RETIGENE_CACHE` | model replies, kept across curations, and the corpus look-up | `$AISCI_DATA_DIR/retigene-rag/cache` |
 | `AISCI_DATA_DIR` | curations: `<root>/retigene-rag/<curation_id>/` (`genes.csv`, `sentences.csv`, `curation.json`, `report.md`) | `./aiscientist-mcp-data` |
 | `AISCI_EXECUTOR`, `AISCI_SLURM` | how `submit_curation` runs: `slurm`, `local` or `inline` (see `aiscientist_mcp.common.jobs`) | `slurm` |
 

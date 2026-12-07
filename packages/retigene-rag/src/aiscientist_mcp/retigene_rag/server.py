@@ -48,8 +48,8 @@ server = make_server(
     "(A stated, B hedged or contested, N not supported) and returns when done (else poll curation_status). "
     "Then read the A genes in their papers yourself: verify_genes gives each one's claims inside their "
     "passages, its RetiGene record and the corpus' counter-evidence (its recessive and dominant "
-    "statements), a page at a time; read every page, then call record_verdicts with your verdict on every "
-    "gene (confirmed, downgrade_B or downgrade_N), each with the sentence it rests on quoted verbatim. "
+    "statements), a page at a time; read every page, then call record_verdicts once with your verdict on "
+    "every gene (confirmed, downgrade_B or downgrade_N), each with the sentence it rests on quoted verbatim. "
     "Answer from get_genes after that, by final_grade: the A genes, then the B genes apart, each with its "
     "quote, PMID and page. A gene marked unverified was not read: call it an A not checked in its paper. "
     "code_adjusted says why a gene the review graded A is B (its RetiGene record is recessive only or "
@@ -119,6 +119,42 @@ def _index(cfg):
 def _search_corpus(cfg):
     index = _index(cfg)
     return index, _corpus(str(index.sentences), str(index.chunks), index.fingerprint())
+
+
+_LOOKUPS: dict[tuple, Any] = {}
+
+
+def _lookup(cfg):
+    """The index's look-up in the cache folder (``lookup.py``), built on first use: verify_genes,
+    record_verdicts and read_passage read the few sentences they need through it instead of loading the
+    corpus. None when it cannot be built; those tools then load the corpus."""
+    from .lookup import open_lookup
+
+    index = _index(cfg)
+    key = (str(index.root), index.fingerprint(), str(cfg.cache_dir))
+    if key not in _LOOKUPS:
+        _LOOKUPS.clear()
+        found = open_lookup(index, cfg.cache_dir)
+        _LOOKUPS[key] = (found, None)
+    return _LOOKUPS[key][0]
+
+
+def _reader(cfg):
+    """The corpus reader of verify_genes and record_verdicts: over the look-up when there is one, else over
+    the loaded corpus. The same passages, counts and examples either way."""
+    from . import grading
+
+    index = _index(cfg)
+    found = _lookup(cfg)
+    if found is None:
+        return _loaded(str(index.root), index.fingerprint()).reader()
+    key = (str(index.root), index.fingerprint(), str(cfg.cache_dir))
+    reader = _LOOKUPS[key][1]
+    if reader is None:
+        titles = {p: m["title"] for p, m in _in_corpus(cfg).items() if m.get("title")}
+        reader = found.reader(titles, grading._is_reference_entry(titles))
+        _LOOKUPS[key] = (found, reader)
+    return reader
 
 
 def _job_cfg():
@@ -416,12 +452,21 @@ def search_passages(query: str, terms: list[str] | None = None, top_k: int = 5, 
 def read_passage(pmid: str, chunk: int) -> dict[str, Any]:
     """The whole passage around a sentence (pmid and chunk as search_sentences gives them), with its paper's
     citation, title and DOI."""
+    from .search import passage_view
     from .search import read_passage as read
 
     cfg = Settings.from_env()
     with _call():
+        index = _index(cfg)
+        manifest = _manifest(str(index.manifest), index.fingerprint())
+        found = _lookup(cfg)
+        if found is not None:
+            p = found.passage(pmid, chunk)
+            if p is None:
+                raise ValueError(f"no passage {pmid}:{chunk}")
+            return passage_view(p, manifest)
         index, c = _search_corpus(cfg)
-        return read(c, pmid, chunk, _manifest(str(index.manifest), index.fingerprint()))
+        return read(c, pmid, chunk, manifest)
 
 
 # ---- curation --------------------------------------------------------------------------------------
@@ -465,6 +510,7 @@ def submit_curation(question: str, terms: list[str] | None = None, estimate_only
         state = jobs.status(jc, d) if (d / "state.json").exists() else {}
         old = curate.outdated(d) if state.get("state") == "COMPLETED" else ""  # kept, but not to be reused
         if not rerun and not old and state.get("state") in ("COMPLETED", "PENDING", "RUNNING"):
+            _lookup(cfg)  # built here once, so the verify step that follows reads through it from its first call
             return {**_summary(d, state), "reused": True, "estimate": est}
         if estimate_only:
             return {**info, "state": "ESTIMATE"}
@@ -481,6 +527,7 @@ def submit_curation(question: str, terms: list[str] | None = None, estimate_only
         jobs.write_state(d, {"curation_id": cid, "question": q})
         if jc.executor == "inline":  # this process has the corpus loaded already: run here, as the job would
             _run_inline(d, lambda: curate.run(d, index, cfg.cache_dir, loaded))
+            _lookup(cfg)
         else:
             cmd = [sys.executable, "-m", "aiscientist_mcp.retigene_rag.curate", "--dir", str(d)]
             jobs.submit(jc, cmd, d, f"{SERVER_NAME}_{cid}")
@@ -591,12 +638,23 @@ def get_evidence(curation_id: str, gene: str = "", pmid: str = "", grades: str =
 
 
 def _verify_context(cfg, d):
-    """The loaded corpus (its reader and gene table) and the curation's genes and sentences."""
-    from .curate import read_csv
+    """The corpus reader, RetiGene's gene table and HGNC (read through the look-up when there is one, so the
+    corpus is not loaded), and the curation's genes and sentences."""
+    from .curate import load_gene_table, read_csv
 
     index = _index(cfg)
-    loaded = _loaded(str(index.root), index.fingerprint())
-    return loaded, read_csv(d / "genes.csv"), read_csv(d / "sentences.csv")
+    if _lookup(cfg) is None:
+        loaded = _loaded(str(index.root), index.fingerprint())
+        reader, table, hgnc = loaded.reader(), loaded.gene_table, loaded.hgnc
+    else:
+        path = index.hgnc()
+        st = path.stat()
+        reader, (table, _), hgnc = (
+            _reader(cfg),
+            load_gene_table(index),
+            _hgnc_at(str(path), (st.st_size, st.st_mtime_ns)),
+        )
+    return reader, table, hgnc, read_csv(d / "genes.csv"), read_csv(d / "sentences.csv")
 
 
 @tool(server)
@@ -608,27 +666,31 @@ def verify_genes(curation_id: str, grades: str = "A", genes: str = "", offset: i
     inheritance per phenotype, named diseases, and the conflict when it lists the gene as recessive only or
     discarded), the corpus' counter-evidence (how many sentences state the gene's inheritance as recessive or
     dominant, naming the gene or in papers whose title names it, with examples), and the curation's own reading
-    (curation_reading). `how` (on the first page) says what to decide; then call record_verdicts with every
-    gene. `grades`: the curation grades to read (default A; A,B also
-    reads the B genes); `genes`: comma-separated symbols, to read only those."""
+    (curation_reading). `how` (on the first page) says what to decide; after the last page, call
+    record_verdicts once with every gene. A gene that already has a verdict is listed as a line (recorded), not
+    read again. `grades`: the curation grades to read (default A; A,B also reads the B genes); `genes`:
+    comma-separated symbols, to read only those, again if they have a verdict."""
     from . import verify
 
     cfg = Settings.from_env()
     with _call():
         d = _completed(cfg, curation_id)
-        loaded, rows, sentences = _verify_context(cfg, d)
+        reader, table, hgnc, rows, sentences = _verify_context(cfg, d)
         want = {g.strip().upper() for g in grades.split(",") if g.strip()} or {"A"}
         only = {g.strip().upper() for g in genes.split(",") if g.strip()}
         rows = [r for r in rows if r["grade"].upper() in want and (not only or r["gene"].upper() in only)]
         if not rows:
             raise ValueError(f"curation {curation_id} has no gene graded {', '.join(sorted(want))}"
                              + (f" among {genes}" if only else ""))  # fmt: skip
-        reader, table, hgnc = loaded.reader(), loaded.gene_table, loaded.hgnc
+        kept = verify.read_verdicts(d)
         by_gene: dict[str, list[dict]] = {}
         for s in sentences:
             by_gene.setdefault(s["gene"], []).append(s)
         packets = []
         for r in rows:
+            if r["gene"] in kept and r["gene"].upper() not in only:  # read already: a line, not its packet
+                packets.append(verify.stub(r, kept[r["gene"]]))
+                continue
             records = table.resolve(r["gene"], hgnc)["records"] if table is not None else []
             names = list(dict.fromkeys([r["gene"], *hgnc.names(r["gene"])]))
             packets.append(verify.packet(reader, r, by_gene.get(r["gene"], []), names,
@@ -639,16 +701,16 @@ def verify_genes(curation_id: str, grades: str = "A", genes: str = "", offset: i
         how = {"how": verify.HOW} if off == 0 else {}  # read once, on the first page
         got, nxt = verify.page(packets, off, verify.PAGE_CHARS - len(json.dumps(how)))
         verify.mark_shown(d, [g["gene"] for g in got])
-        kept = verify.read_verdicts(d)
+        stubs = {"recorded_earlier": verify.STUB_NOTE} if any("recorded" in g for g in got) else {}
         return {"curation_id": curation_id, "total": len(packets), "offset": off, "next_offset": nxt,
                 "genes": got, "recorded": {g["gene"]: kept[g["gene"]]["verdict"] for g in got if g["gene"] in kept},
-                } | how  # fmt: skip
+                } | how | stubs  # fmt: skip
 
 
 @tool(server)
 def record_verdicts(curation_id: str, verdicts: list[dict[str, str]]) -> dict[str, Any]:
-    """Keep your verdicts on a curation's genes after reading them with verify_genes: one item per gene,
-    {gene, verdict, sentence_id, quote, reason}. verdict: 'confirmed' (the grade stands), 'downgrade_B' or
+    """Keep your verdicts on a curation's genes after reading every page of verify_genes: one call, one item
+    per gene, {gene, verdict, sentence_id, quote, reason}. verdict: 'confirmed' (the grade stands), 'downgrade_B' or
     'downgrade_N' (never a raise). sentence_id: the corpus sentence your verdict rests on (an id verify_genes,
     search_sentences or read_passage gave); quote: that sentence's words, copied verbatim (checked); reason:
     one sentence. Only a gene verify_genes has shown you takes a verdict. A refused item comes back with why;
@@ -660,8 +722,7 @@ def record_verdicts(curation_id: str, verdicts: list[dict[str, str]]) -> dict[st
     with _call():
         d = _completed(cfg, curation_id)
         rows = read_csv(d / "genes.csv")
-        index = _index(cfg)
-        reader = _loaded(str(index.root), index.fingerprint()).reader()
+        reader = _reader(cfg)
         ok, refused = verify.check_verdicts(verdicts, {r["gene"]: r["grade"] for r in rows}, reader,
                                             verify.shown_genes(d))  # fmt: skip
         merged = verify.write_verdicts(d, ok) if ok else verify.read_verdicts(d)

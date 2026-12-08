@@ -32,7 +32,12 @@ def test_extract_tables_figures(atlas):
     pd.DataFrame({"query": ["LRAT"], "atlas_gene": ["LRAT"], "method": ["exact"], "candidates": [""]}).to_csv(
         q / "gene_resolution.tsv", sep="\t", index=False
     )
-    files = core.dotplot(q) + core.violin(q) + core.featureplot(q)
-    assert len(files) == 8 and all(b"/Helvetica" in Path(f).read_bytes() for f in files if f.endswith(".pdf"))
+    dots, skipped = core.dotplot(q)
+    files = dots + core.violin(q) + core.featureplot(q)
+    assert (
+        skipped == []
+        and len(files) == 8
+        and all(b"/Helvetica" in Path(f).read_bytes() for f in files if f.endswith(".pdf"))
+    )
     _, text = core.report(q)
     assert "Highest in RPE" in text and "dotplot_majorclass.png" in text

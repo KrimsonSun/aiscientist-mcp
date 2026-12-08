@@ -141,30 +141,44 @@ def get_summary(
 ) -> dict[str, Any]:
     """Summary rows ranked by pseudobulk CP10k. level: majorclass, celltype or region_class. Fields:
     n_cells, n_expressing, pct_expressing, mean_lognorm, pseudobulk_cp10k, n_donors, donor_median_cp10k,
-    donor_q25_cp10k, donor_q75_cp10k, frac_donors_detected, rank_pseudobulk."""
+    donor_q25_cp10k, donor_q75_cp10k, frac_donors_detected, rank_pseudobulk. An atlas without a class
+    column has no majorclass or region_class table: majorclass then gives the celltype rows, with a note."""
     cfg = Settings.from_env()
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
     d = _completed(cfg, query_id)
     import pandas as pd
 
+    note = ""
+    if not (d / f"summary_{level}.tsv").is_file():
+        from mcp.server.mcpserver.exceptions import ToolError  # its message reaches the caller
+
+        from .core import NEEDS
+
+        if level != "majorclass":
+            raise ToolError(f"this query has no {level} table: the atlas has no {NEEDS[level]} column")
+        level, note = "celltype", "The atlas has no class column, so these rows are by cell type."
     t = pd.read_csv(d / f"summary_{level}.tsv", sep="\t")
     if gene:
         t = t[t.gene.str.upper() == gene.upper()]
     t = t.sort_values(["gene", "rank_pseudobulk"]).groupby("gene", sort=False).head(max(1, int(top)))
-    return {"table": str(d / f"summary_{level}.tsv"), "rows": t.round(6).to_dict(orient="records")}
+    out = {"table": str(d / f"summary_{level}.tsv"), "rows": t.round(6).to_dict(orient="records")}
+    return out | ({"level": level, "note": note} if note else {})
 
 
 @tool(server)
 def plot_dotplot(query_id: str) -> dict[str, Any]:
-    """scanpy dot plots by major class and by cell type (PDF with editable text, plus PNG)."""
+    """scanpy dot plots by major class and by cell type (PDF with editable text, plus PNG).
+    A plot the atlas has no column for, or whose column has one value, is not drawn: see `skipped`."""
     with quiet():
-        return {"files": _core().dotplot(_completed(Settings.from_env(), query_id))}
+        files, skipped = _core().dotplot(_completed(Settings.from_env(), query_id))
+    return {"files": files} | ({"skipped": skipped} if skipped else {})
 
 
 @tool(server)
 def plot_violin(query_id: str, groupby: str = "") -> dict[str, Any]:
-    """scanpy violin plot of per-cell log1p(CP10k), all cells; groupby defaults to the class column."""
+    """scanpy violin plot of per-cell log1p(CP10k), all cells; groupby defaults to the class column.
+    An atlas without a class column defaults to the cell-type column."""
     with quiet():
         return {"files": _core().violin(_completed(Settings.from_env(), query_id), groupby or None)}
 

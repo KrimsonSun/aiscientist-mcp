@@ -55,6 +55,21 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## atlas-expression-exploration 0.0.5 - Unreleased
+
+### Fixed
+
+- An atlas without a class column or a region column is summarized by the groupings it has. `ATLAS_OBS_COLS` may
+  leave the class (1st) and region (3rd) positions empty (`,cell_type,,donorid`); the cell-type and donor columns
+  stay required. Without a class column there is no `majorclass` or `region_class` table and no dot plot by
+  class, `get_summary` at `majorclass` gives the cell-type rows with a `note`, and `plot_violin` groups by cell
+  type. HECA's lens files have no class column: a client that had to name four columns filled the class with
+  `dataset`, which has one value in Lens_scRNA, so the class-level dot plot showed one column.
+- `plot_dotplot` leaves out a plot the atlas has no column for, or whose column has a single value, and names
+  it in `skipped`. `write_report` reports by cell type when there is no class level (or one class), says which
+  groupings the atlas did not allow, and no longer stops with an index error when a gene has a single group.
+- `get_summary` at a level the atlas has no table for answers why, in a message the caller sees.
+
 ## retigene-rag 0.0.10 - Unreleased
 
 ### Fixed

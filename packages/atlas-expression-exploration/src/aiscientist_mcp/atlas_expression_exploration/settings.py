@@ -12,7 +12,7 @@ class Settings:
     atlas: str  # default atlas .h5ad (raw counts in X, obsm["X_umap"])
     data_dir: Path  # this server's query folders: $AISCI_DATA_DIR/atlas-expression-exploration
     hgnc: Path  # HGNC complete set; downloaded on first use if missing
-    obs_cols: str  # class, cell type, region, donor[, extra]
+    obs_cols: str  # class, cell type, region, donor[, extra]; class and region may be empty
     class_order: str
     target_sum: float
     min_cells_donor: int

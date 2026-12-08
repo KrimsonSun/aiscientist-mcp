@@ -18,6 +18,8 @@ import scanpy as sc
 import scipy.sparse as sp
 
 LEVELS = ("majorclass", "celltype", "region_class")
+# What a level groups by needs: majorclass the class column, region_class the region and class columns.
+NEEDS = {"majorclass": "class", "celltype": "cell type", "region_class": "class and region"}
 CHUNK_ROWS = 2048
 CHUNK_NNZ = 1_000_000
 log = logging.getLogger(__name__)
@@ -72,6 +74,30 @@ def resolve(names, atlas, hgnc):
 
 def natural(s):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(s))]
+
+
+def obs_roles(obs_cols):
+    """The class, cell-type, region and donor columns of ATLAS_OBS_COLS, then the extra ones.
+
+    An atlas may have no class column or no region column: an empty position (",celltype,,donor")
+    leaves that grouping out. The cell-type and donor columns are required: every table groups cells
+    by cell type or a coarser label, and donor support is counted with every group.
+    """
+    cols = [c.strip() for c in obs_cols.split(",")]
+    cols += [""] * (4 - len(cols))
+    cls, typ, reg, donor = cols[:4]
+    if not typ or not donor:
+        raise ValueError(
+            "ATLAS_OBS_COLS needs a cell-type column (2nd) and a donor column (4th); the class (1st) and "
+            f"region (3rd) columns may be left empty: got {obs_cols!r}"
+        )
+    return cls, typ, reg, donor, [c for c in cols[4:] if c]
+
+
+def level_keys(cls, typ, reg):
+    """The summary levels this atlas's columns allow, with their grouping columns."""
+    keys = {"majorclass": [cls], "celltype": [typ], "region_class": [reg, cls]}
+    return {name: k for name, k in keys.items() if all(k)}
 
 
 def summarize(q, keys, donor, min_cells):
@@ -153,8 +179,8 @@ def extract(h5ad, genes, outdir, obs_cols, class_order, target_sum=1e4, min_cell
     """Keep query genes while summing full-library counts in bounded matrix chunks."""
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
-    cols = obs_cols.split(",")
-    cls, typ, reg, donor = cols[:4]
+    cls, typ, reg, donor, extra = obs_roles(obs_cols)
+    cols = list(dict.fromkeys(c for c in (cls, typ, reg, donor, *extra) if c))
     # Reading only named HDF5 elements also excludes unrelated raw/layers, which
     # an AnnData backed reader may still materialize before the matrix is sliced.
     with h5py.File(h5ad, "r") as handle:
@@ -195,20 +221,24 @@ def extract(h5ad, genes, outdir, obs_cols, class_order, target_sum=1e4, min_cell
     q.X = sp.csr_matrix(sp.diags(scale) @ q.X, dtype=np.float32)
     sc.pp.log1p(q)
 
-    pref = [c for c in class_order.split(",") if c in set(q.obs[cls])]
-    classes = pref + sorted(set(q.obs[cls].astype(str)) - set(pref), key=natural)
-    major = q.obs.groupby(typ, observed=True)[cls].agg(lambda s: s.value_counts().index[0])
-    types = sorted(major.index, key=lambda t: (classes.index(major[t]), natural(t)))
-    q.obs[cls] = pd.Categorical(q.obs[cls].astype(str), classes, ordered=True)
+    major = None
+    if cls:  # cell types in class order, each under the class most of its cells have
+        pref = [c for c in class_order.split(",") if c in set(q.obs[cls])]
+        classes = pref + sorted(set(q.obs[cls].astype(str)) - set(pref), key=natural)
+        major = q.obs.groupby(typ, observed=True)[cls].agg(lambda s: s.value_counts().index[0])
+        types = sorted(major.index, key=lambda t: (classes.index(major[t]), natural(t)))
+        q.obs[cls] = pd.Categorical(q.obs[cls].astype(str), classes, ordered=True)
+    else:
+        types = sorted(set(q.obs[typ].dropna().astype(str)), key=natural)
     q.obs[typ] = pd.Categorical(q.obs[typ].astype(str), types, ordered=True)
     q.uns["query"] = {"genes": list(genes), "class_col": cls, "type_col": typ, "region_col": reg,
                       "donor_col": donor, "target_sum": target_sum,
                       "min_cells_donor": min_cells_donor, "source": str(h5ad)}  # fmt: skip
     q.write_h5ad(out / "query.h5ad")
 
-    for name, keys in zip(LEVELS, ([cls], [typ], [reg, cls]), strict=True):
+    for name, keys in level_keys(cls, typ, reg).items():
         tab = summarize(q, keys, donor, min_cells_donor)
-        if name == "celltype":
+        if name == "celltype" and major is not None:
             tab.insert(1, cls, tab[typ].map(major))
         tab.to_csv(out / f"summary_{name}.tsv", sep="\t", index=False, float_format="%.6g")
 
@@ -229,29 +259,40 @@ def _save(fig, out, stem):
 
 
 def dotplot(qdir):
-    """scanpy dot plots by class and by cell type. Returns the written files."""
+    """scanpy dot plots by class and by cell type. Returns the written files, and a line for each plot
+    left out: the atlas has no class column, or the column has one value and so groups nothing."""
     import matplotlib.pyplot as plt
 
     style()
     q, out = sc.read_h5ad(Path(qdir) / "query.h5ad"), Path(qdir)
-    m, files = q.uns["query"], []
-    for level in (m["class_col"], m["type_col"]):
+    m, files, skipped = q.uns["query"], [], []
+    for role, level in (("class", m.get("class_col", "")), ("cell type", m["type_col"])):
+        if not level:
+            skipped.append(f"No dot plot by {role}: the atlas has no {role} column.")
+            continue
+        values = q.obs[level].dropna().astype(str).unique()
+        if len(values) < 2:
+            only = f" ({values[0]})" if len(values) else ""
+            skipped.append(f"No dot plot by {role}: its column {level} has one value{only} in every cell, "
+                           "so it groups nothing.")  # fmt: skip
+            continue
         dp = sc.pl.dotplot(q, list(q.var_names), groupby=level, swap_axes=True, return_fig=True,
                            colorbar_title="Mean log1p(CP10k)\nin group", size_title="% cells\nexpressing")  # fmt: skip
         dp.savefig(out / f"dotplot_{level}.pdf")
         dp.savefig(out / f"dotplot_{level}.png", dpi=200)
         files += [str(out / f"dotplot_{level}.pdf"), str(out / f"dotplot_{level}.png")]
         plt.close("all")
-    return files
+    return files, skipped
 
 
 def violin(qdir, groupby=None):
-    """scanpy violin of per-cell log1p(CP10k) (all cells, zeros included). Returns the written files."""
+    """scanpy violin of per-cell log1p(CP10k) (all cells, zeros included), by `groupby`, else by class,
+    else by cell type when the atlas has no class column. Returns the written files."""
     import matplotlib.pyplot as plt
 
     style()
     q, out = sc.read_h5ad(Path(qdir) / "query.h5ad"), Path(qdir)
-    grp = groupby or q.uns["query"]["class_col"]
+    grp = groupby or q.uns["query"].get("class_col") or q.uns["query"]["type_col"]
     sc.pl.violin(q, list(q.var_names), groupby=grp, stripplot=False, rotation=90,
                  ylabel=[f"{g}\nlog1p(CP10k)" for g in q.var_names], show=False)  # fmt: skip
     files = _save(plt.gcf(), out, f"violin_{grp}")
@@ -283,32 +324,52 @@ def md_table(df):
                      + ["| " + " | ".join(r) + " |" for r in rows])  # fmt: skip
 
 
-def report(qdir, min_donors=5):
-    """Short Markdown report from the tables and any figures present. Returns (path, text)."""
+def report(qdir, min_donors=5, max_rows=20):
+    """Short Markdown report from the tables and any figures present. Returns (path, text).
+
+    By class, with the top cell types under each gene; by cell type when the atlas has no class column
+    or its class column has one value. The report says which groupings the atlas did not allow."""
     d = Path(qdir)
     res = pd.read_csv(d / "gene_resolution.tsv", sep="\t", keep_default_na=False)
-    maj = pd.read_csv(d / "summary_majorclass.tsv", sep="\t")
     ct = pd.read_csv(d / "summary_celltype.tsv", sep="\t")
-    cls, typ = maj.columns[0], ct.columns[0]
-    lines = [f"# Expression of {', '.join(maj.gene.unique())}", "", "## Gene name resolution", "",
+    typ = ct.columns[0]
+    maj = pd.read_csv(d / "summary_majorclass.tsv", sep="\t") if (d / "summary_majorclass.tsv").is_file() else None
+    by_class = maj is not None and maj.iloc[:, 0].nunique() > 1
+    main, grp = (maj, maj.columns[0]) if by_class else (ct, typ)
+    lines = [f"# Expression of {', '.join(main.gene.unique())}", "", "## Gene name resolution", "",
              md_table(res), ""]  # fmt: skip
-    for g, t in maj.groupby("gene", sort=False):
+    if maj is None:
+        lines += [f"The atlas has no class column, so the results are by cell type ({typ}): there is no class "
+                  "table, region-by-class table or dot plot by class.", ""]  # fmt: skip
+    elif not by_class:
+        lines += [f"The class column ({maj.columns[0]}) has one value, {maj.iloc[0, 0]}, so the results are by "
+                  f"cell type ({typ}).", ""]  # fmt: skip
+    elif not (d / "summary_region_class.tsv").is_file():
+        lines += ["The atlas has no region column, so there is no region-by-class table.", ""]
+    for g, t in main.groupby("gene", sort=False):
         t = t.sort_values("rank_pseudobulk")
-        top, nxt = t.iloc[0], t.iloc[1]
-        c = ct[(ct.gene == g) & (ct.n_donors >= min_donors)].sort_values("rank_pseudobulk").head(5)
+        top = t.iloc[0]
+        said = (f"Highest in {top[grp]}: {top.pseudobulk_cp10k:.3g} pseudobulk CP10k, {top.pct_expressing:.1f}% of "
+                f"{top.n_cells:,} cells, detected in {top.frac_donors_detected:.0%} of {top.n_donors} donors")  # fmt: skip
+        if len(t) > 1:
+            nxt = t.iloc[1]
+            said += (f"; {top.pseudobulk_cp10k / max(nxt.pseudobulk_cp10k, 1e-12):.1f}-fold above {nxt[grp]} "
+                     f"({nxt.pseudobulk_cp10k:.3g} CP10k)")  # fmt: skip
+        lines += [f"## {g}", "", said + "."]
+        if by_class:
+            c = ct[(ct.gene == g) & (ct.n_donors >= min_donors)].sort_values("rank_pseudobulk").head(5)
+            lines.append(f"Top cell types with >= {min_donors} donors: "
+                         + ", ".join(f"{r[typ]} ({r.pseudobulk_cp10k:.3g}, {r.pct_expressing:.1f}%)"
+                                     for _, r in c.iterrows()) + ".")  # fmt: skip
+        shown = t if by_class else t.head(max_rows)
         lines += [
-            f"## {g}", "",
-            (f"Highest in {top[cls]}: {top.pseudobulk_cp10k:.3g} pseudobulk CP10k, {top.pct_expressing:.1f}% of "
-             f"{top.n_cells:,} cells, detected in {top.frac_donors_detected:.0%} of {top.n_donors} donors; "
-             f"{top.pseudobulk_cp10k / max(nxt.pseudobulk_cp10k, 1e-12):.1f}-fold above {nxt[cls]} "
-             f"({nxt.pseudobulk_cp10k:.3g} CP10k)."),
-            f"Top cell types with >= {min_donors} donors: "
-            + ", ".join(f"{r[typ]} ({r.pseudobulk_cp10k:.3g}, {r.pct_expressing:.1f}%)" for _, r in c.iterrows()) + ".",
             "",
-            md_table(t[[cls, "n_cells", "pct_expressing", "pseudobulk_cp10k", "n_donors", "donor_median_cp10k",
-                        "frac_donors_detected"]].round(3)),
+            md_table(shown[[grp, "n_cells", "pct_expressing", "pseudobulk_cp10k", "n_donors", "donor_median_cp10k",
+                            "frac_donors_detected"]].round(3)),
             "",
         ]  # fmt: skip
+        if len(shown) < len(t):
+            lines += [f"The other {len(t) - len(shown)} cell types are in summary_celltype.tsv.", ""]
     figs = [p for s in ("dotplot_*", "violin_*", "featureplot") for p in sorted(d.glob(f"{s}.png"))]
     lines += ["## Figures", ""] + [f"![{p.stem}]({p.name})\n" for p in figs]
     lines += [

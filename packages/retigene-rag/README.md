@@ -6,7 +6,9 @@ categories, and every gene with a given combination of them. The RetiGene corpus
 papers (39,563 passages, 426,706 sentences), answers what the papers say: an agent such as Claude writes its
 own searches, and for "every gene with a property" a curation reads every sentence that states it and grades
 each gene from its own sentences. The curation's answer is two tables, one row per gene and one row per
-sentence, each with a verbatim quote, PMID and page.
+sentence, each with a verbatim quote, PMID and page. A third table, built once from the corpus, holds the
+mechanism the papers state for each gene (haploinsufficiency, dominant negative, gain or loss of function),
+each edge with its sentences.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
@@ -24,6 +26,9 @@ sentence, each with a verbatim quote, PMID and page.
 | `evaluate` | `curation_id`, `reference` | A recall (all, ocular, syndromic), B listed apart, N listed, pass flags, against the curator reference; `after_verdicts`, the same on the final grades |
 | `write_report` | `curation_id` | `report.md`: the A genes (those the agent confirmed, and apart those it did not read), the B genes apart, the agent's downgrades with their reasons, the run |
 | `list_curations` | none | `curations` |
+| `find_mechanisms` | `mechanisms`, `genes`, `support`, `eye`, `human`, `phenotypes`, `inheritance`, `status`, `group_by`, `limit` | the edges of the gene-mechanism table that meet every filter (`support` `stated` by default), each with its support, paper and sentence counts, best sentence (PMID, page, quote) and RetiGene's status; with RetiGene's filters, `retigene_group` names the RetiGene genes without such an edge; with `group_by`, counts |
+| `get_mechanism_evidence` | `gene`, `mechanism`, `offset`, `limit` | one gene's edges and the sentences behind them, paged: each sentence's reading (stance, scope, evidence type, phenotype, organism), what it counts as (`stated`, `hedged`, `against`, `none`), PMID, page and title |
+| `build_mechanism_table` | `estimate_only`, `max_cost_usd`, `genes` | builds the gene-mechanism table, only when the user asks; `estimate_only` (the default): genes, sentences, calls, tokens and cost, no model call. `build_id`, and the edges per mechanism and support |
 
 **The gene table** (`get_gene`, `find_genes`) is a RetiGene release file, `Full_gene_table_v<version>.tsv`,
 read as released (RCHENLAB/AiScientist #124). The server takes the file named by `RETIGENE_GENE_TABLE`, else the
@@ -173,6 +178,40 @@ the kept tables do not show every case that the change affects. `submit_curation
 again from the cached replies and names what it replaces in `replaces`. Until it is run again, `curation_status` and `list_curations` give it the state `OUTDATED`, and
 the tools that read a curation refuse it.
 
+**The gene-mechanism table** (`find_mechanisms`, `get_mechanism_evidence`; RCHENLAB/AiScientist #124 and
+#152, item 6) is a relation table, not a graph store: one row per gene and mechanism (an edge), one row per
+sentence behind it.
+
+1. *The scan.* Every corpus sentence that states one of four mechanisms in words: **HI** (the curation's own
+   dosage wording and phrases, step 1 above), **DN** (dominant negative, antimorphic), **GOF** (gain of
+   function, toxic gain, neomorphic, hypermorphic, constitutively active) and **LOF** (loss of function, null
+   allele, amorphic, hypomorphic, LoF), grouped by gene as the curation groups them.
+2. *Two readings.* The check model reads each gene's sentences twice and lists, per sentence, every mechanism
+   the sentence states for that gene: its stance (asserted, hedged, negated), scope (the gene, or one variant),
+   evidence type (the paper's own finding, or background), phenotype and whether it is an eye disease, and
+   organism. It copies no quote back; the sentence is taken from the index. Two readings are merged
+   cautiously: asserted and hedged give hedged, a negation against either gives a dispute, a claim one
+   reading alone made counts once.
+3. *Edges by rule, in code.* A sentence counts as `stated` when both readings assert the mechanism, as the
+   paper's own finding, in a sentence that names the gene; `hedged` when it is hedged, read once or only
+   names the gene next door; `against` when both readings negate it; `none` when it is background, a cited
+   title or a reference entry. An edge is `stated` with one stated sentence, `hedged` with only hedged ones,
+   `contested` when a sentence counts against it beside one for it, and `ruled_out` when it has only
+   sentences against it. `eye` and `human` say whether a sentence for the edge names an eye disease or a
+   human finding.
+
+Its HI edges are not the curation's A list: an edge covers any disease and any stance, and the curation
+grades haploinsufficient eye-disease genes by the curator's rules. `find_mechanisms` takes RetiGene's own
+filters too, so "the AD retinitis pigmentosa genes with a dominant-negative statement" is one call.
+
+`build_mechanism_table` builds it (about 2,400 calls, $1-1.6 and 10-20 minutes with Claude Haiku on the lab's
+index: 4,312 sentences from 1,087 papers, 1,196 genes), or `python -m aiscientist_mcp.retigene_rag.relations
+build --out <folder>`. It refuses when the estimate's upper end exceeds `max_cost_usd` and stops when the calls
+made pass it, writing no table; the replies are cached, so building again goes on from there. A build is kept
+under an id of its rules, model, corpus and genes in `$AISCI_DATA_DIR/retigene-rag/relations/<build_id>/`. The
+lookups read the index's `relations/` folder (or `RETIGENE_RELATIONS`); without one, the newest build in the
+data folder. To share a build, copy its three files into the index's `relations/`.
+
 **The model comes from the caller**: `RETIGENE_PROVIDER`, `RETIGENE_CHECK_MODEL` / `RETIGENE_REVIEW_MODEL` and the
 key or endpoint settings below. The curation records which model read it. It is validated on Claude Haiku
 5.5 (the defaults, both readers; the 15-gene test below); for another model, run the test again.
@@ -195,6 +234,7 @@ cost is the platform's own figure.
 | `RETIGENE_CHECK_MODEL`, `RETIGENE_REVIEW_MODEL` | the two readers | `claude-haiku-5-5`, `claude-haiku-5-5` |
 | `RETIGENE_EFFORT`, `RETIGENE_CHECK_PASSES`, `RETIGENE_WORKERS` | Claude reasoning effort; readings per gene; genes graded at a time | `low`, `2`, `16` |
 | `RETIGENE_PRICE_IN`, `RETIGENE_PRICE_OUT` | USD per million tokens for a model outside the Claude price table | `0` |
+| `RETIGENE_RELATIONS` | a built gene-mechanism table for `find_mechanisms` and `get_mechanism_evidence` (`gene_mechanism.tsv`, `gene_mechanism_evidence.tsv`, `gene_mechanism.json`) | the index's `relations/`, else the newest build in `$AISCI_DATA_DIR/retigene-rag/relations/` |
 | `RETIGENE_CACHE` | model replies, kept across curations, and the corpus look-up | `$AISCI_DATA_DIR/retigene-rag/cache` |
 | `AISCI_DATA_DIR` | curations: `<root>/retigene-rag/<curation_id>/` (`genes.csv`, `sentences.csv`, `curation.json`, `report.md`) | `./aiscientist-mcp-data` |
 | `AISCI_EXECUTOR`, `AISCI_SLURM` | how `submit_curation` runs: `slurm`, `local` or `inline` (see `aiscientist_mcp.common.jobs`) | `slurm` |

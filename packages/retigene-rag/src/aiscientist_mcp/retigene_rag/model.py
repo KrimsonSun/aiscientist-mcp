@@ -321,12 +321,15 @@ def _relay(max_tokens: int, attempts: int):
 _HEDGES = re.compile(r"\b(may|might|likely|proposed|possibly|suggests?|consistent with)\b", re.I)
 _EYE = re.compile(r"retin|macul|optic|aniridia|anophthalm|microphthalm|coloboma|fovea|ocular|eye disease", re.I)
 _LINE = re.compile(r"^\[(\d+)\] \(PMID [^)]*\) (.*)$", re.M)
+_MECHS = {"HI": r"haplo-?insufficien|loss of one copy", "DN": r"dominant-negative", "GOF": r"gain of function",
+          "LOF": r"loss of function"}  # fmt: skip
 
 
 def _offline(messages: list[dict[str, str]]) -> tuple[str, dict]:
     """A stand-in reader for the tests. Check: a sentence claims haploinsufficiency when it says
     "haploinsufficien" or "loss of one copy"; hedged with a hedge word; ruled out with "does not cause";
-    ocular when it names an eye disease. Review: A when a sentence is marked MEETS_A, B when one claims,
+    ocular when it names an eye disease. Mechanism reading: each of HI, DN, GOF, LOF whose words the sentence
+    holds, for a sentence that names the gene or no gene. Review: A when a sentence is marked MEETS_A, B when one claims,
     N otherwise. Source check: contested when the gene has recessive statements and no dominant ones,
     else confirmed, resting on the first claim."""
     system, user = messages[0]["content"], messages[-1]["content"]
@@ -337,6 +340,22 @@ def _offline(messages: list[dict[str, str]]) -> tuple[str, dict]:
         claim = re.search(r"^  >> (\S+)  (.*)$", user, re.M)
         reply = {"verdict": "contested" if rec and not dom else "confirmed", "reason": "offline",
                  "sentence_id": claim[1] if claim else "", "quote": claim[2] if claim else ""}  # fmt: skip
+    elif "list every disease mechanism" in system:
+        items = []
+        for m in _LINE.finditer(user):
+            s = m[2]
+            claims = []
+            if (gene and gene in s) or not re.search(r"\b[A-Z][A-Z0-9]{2,}\b", s):
+                for mech, rx in _MECHS.items():
+                    if re.search(rx, s, re.I):
+                        stance = ("negated" if "does not cause" in s or "not by" in s else
+                                  "hedged" if _HEDGES.search(s) else "asserted")  # fmt: skip
+                        claims.append({"mechanism": mech, "stance": stance, "scope": "gene",
+                                       "evidence_type": "primary_finding", "phenotype": "disease",
+                                       "phenotype_kind": "retinal" if _EYE.search(s) else "non_ocular",
+                                       "organism": "model" if re.search(r"\bmice\b|zebrafish", s) else "human"})  # fmt: skip
+            items.append({"sentence": int(m[1]), "claims": claims})
+        reply = {"items": items}
     elif "HOW TO APPLY THEM" in system:
         lines = user.splitlines()
         meets = [int(m[1]) for i, m in enumerate(_LINE.finditer(user)) if "MEETS_A" in _check_of(lines, m[1])]

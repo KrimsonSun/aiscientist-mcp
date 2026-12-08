@@ -3,6 +3,8 @@ curation over the RetiGene papers.
 
 For what RetiGene itself curates (a gene's inheritance, phenotype or functional categories, the genes with a
 given combination of them, how many): get_gene, find_genes.
+For the mechanism the papers state for genes (HI, DN, GOF, LOF), from the built gene-mechanism table:
+find_mechanisms, get_mechanism_evidence; build_mechanism_table builds it, only when the user asks.
 Flow for "every gene with a property": search_sentences -> submit_curation (curation_status until
 COMPLETED) -> verify_genes (every page) -> record_verdicts -> get_genes, get_evidence -> write_report;
 evaluate scores it against the curator reference.
@@ -41,6 +43,13 @@ server = make_server(
     "other genes, so also search the whole corpus with search_sentences(gene=...). A search with gene=... "
     "returns gene_facts, the table's record of that gene, beside the text; search_passages(gene=...) ranks the "
     "gene's key papers and the passages that name it first.\n"
+    "- For the mechanism the papers state for genes (HI haploinsufficiency, DN dominant negative, GOF gain of "
+    "function, LOF loss of function): find_mechanisms, a table read once from every corpus sentence that names "
+    "one, each edge with its support (stated, hedged, contested, ruled_out) and its best sentence; it takes "
+    "RetiGene's filters too (the AD RP genes with a dominant-negative statement: one call). "
+    "get_mechanism_evidence gives one gene's sentences. Its HI edges cover any disease and any stance; for "
+    "the graded list of haploinsufficient eye-disease genes use the curation below. build_mechanism_table "
+    "(re)builds the table with a model: only when the user asks for it.\n"
     "- For a question that asks for every gene with a property (for example haploinsufficient genes): "
     "search_sentences with the property's own words and their variants (e.g. 'haploinsufficien', 'one "
     "functional copy') to see what the corpus says, then submit_curation once with those terms. It reads "
@@ -389,6 +398,229 @@ def find_genes(phenotypes: list[str] | None = None, inheritance: list[str] | Non
             return out | {"group_by": name, "holds": FIELDS.get(name, ""), "counts": table.counts(rows, name)}
         lim = max(1, min(int(limit), 200))
         return out | {"genes": genes, "rows": [r.line() for r in rows[:lim]], "rows_clipped": len(rows) > lim}
+
+
+# ---- the gene-mechanism table --------------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=1)
+def _mechanisms_at(folder: str, stamp: tuple):
+    from .relations import MechanismTable
+
+    return MechanismTable.load(folder)
+
+
+def _mechanism_table(cfg):
+    """The table the index holds (``relations/`` or RETIGENE_RELATIONS); without one, the newest table
+    build_mechanism_table wrote in this server's data folder."""
+    from .relations import RECORD, TABLE
+
+    folder = cfg.index.relations
+    if not (folder / TABLE).is_file():
+        own = [
+            d for d in (cfg.data_dir / "relations").glob("mech-*") if (d / TABLE).is_file() and (d / RECORD).is_file()
+        ]
+        if not own:
+            raise ValueError("no gene-mechanism table in this index. Building one reads the whole corpus with a "
+                             "model (build_mechanism_table, about $1-2): ask the user first.")  # fmt: skip
+        folder = max(own, key=lambda d: (d / RECORD).stat().st_mtime_ns)
+    st = (folder / TABLE).stat()
+    return _mechanisms_at(str(folder), (st.st_size, st.st_mtime_ns))
+
+
+def _approved(cfg, gene) -> str:
+    """The approved HGNC symbol of a name as an agent may write it (the table's genes are approved symbols);
+    the name itself, upper case, when HGNC does not know it as one gene."""
+    symbol, hgnc = _symbol(gene), _hgnc(cfg)
+    if hgnc is not None:
+        sym, how = hgnc.norm(symbol)
+        if sym and how in ("ok", "alias"):
+            return sym
+    return symbol.upper()
+
+
+def _retigene_line(table, hgnc, gene: str) -> str:
+    """RetiGene's record of a gene in a few words ('established AD/AR', 'not in RetiGene v1.15')."""
+    got = table.resolve(gene, hgnc)["records"]
+    if not got:
+        return f"not in RetiGene v{table.version}"
+    return "; ".join(f"{r.status} {'/'.join(r.values('inheritance')) or '-'}".strip() for r in got)
+
+
+def _quote(text: str, n: int = 300) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+@tool(server)
+def find_mechanisms(mechanisms: list[str] | None = None, genes: list[str] | None = None,
+                    support: list[str] | None = None, eye: bool = False, human: bool = False,
+                    phenotypes: list[str] | None = None, inheritance: list[str] | None = None, status: str = "",
+                    group_by: str = "", limit: int = 40) -> dict[str, Any]:  # fmt: skip
+    """The gene-mechanism table: which disease mechanism the RetiGene papers state for each gene, read from
+    every sentence of the corpus that names one (built once; `table` says when and by which model). Every
+    edge that meets ALL the conditions, with the counts; the list is complete for the table. mechanisms: HI
+    (haploinsufficiency), DN (dominant negative), GOF (gain of function), LOF (loss of function). support
+    (default stated): stated (a sentence naming the gene asserts it), hedged (only proposed or read once),
+    contested (sentences for and against), ruled_out, or any. eye: only edges with an eye-disease sentence;
+    human: only edges with patient evidence. phenotypes, inheritance, status: RetiGene's, as in find_genes:
+    only the genes RetiGene lists with them (`retigene_group` counts that group). group_by: mechanism or
+    support. Each row has the best sentence with PMID and page; get_mechanism_evidence gives all of them."""
+    from .relations import SUPPORT, mechanism
+
+    cfg = Settings.from_env()
+    with _call():
+        mt = _mechanism_table(cfg)
+        filters: dict[str, Any] = {}
+        rows = list(mt.edges)
+        mechs = [mechanism(m) for m in _strings(mechanisms, 4, 40)]
+        if mechs:
+            filters["mechanisms"] = mechs
+            rows = [e for e in rows if e["mechanism"] in mechs]
+        want = [" ".join(str(s).split()).lower().replace(" ", "_") for s in _strings(support, 4, 20)] or ["stated"]
+        if "any" not in want:
+            bad = [s for s in want if s not in SUPPORT]
+            if bad:
+                raise ValueError(f"support {bad[0]!r} is not one of {', '.join(SUPPORT)}, any")
+            rows = [e for e in rows if e["support"] in want]
+        filters["support"] = "any" if "any" in want else want
+        if eye:
+            filters["eye"] = True
+            rows = [e for e in rows if e["eye"]]
+        if human:
+            filters["human"] = True
+            rows = [e for e in rows if e["human"]]
+        named = [_approved(cfg, g) for g in _strings(genes, 200, 40)]
+        if named:
+            filters["genes"] = named
+            rows = [e for e in rows if e["gene"] in set(named)]
+        out: dict[str, Any] = {"table": mt.about()}
+        hgnc, table = _hgnc(cfg), None
+        with contextlib.suppress(ValueError):
+            table = _gene_table(cfg)
+        phen, inh = _strings(phenotypes, 5), _strings(inheritance, 4)
+        if phen or inh or status:
+            if table is None:
+                raise ValueError("phenotypes, inheritance and status need the RetiGene gene table")
+            got = table.find(status=" ".join(str(status or "established").split()).lower(), phenotypes=phen,
+                             inheritance=inh)  # fmt: skip
+            group = {table.hgnc_symbol(r.gene, hgnc) or r.gene.upper() if hgnc else r.gene.upper()
+                     for r in got["records"] if not r.is_locus}  # fmt: skip
+            filters["retigene"] = got["filters"]
+            rows = [e for e in rows if e["gene"] in group]
+            with_edge = {e["gene"] for e in rows}
+            out["retigene_group"] = {"release": f"RetiGene v{table.version}", "genes": len(group),
+                                     "with_an_edge": len(with_edge),
+                                     "without": sorted(group - with_edge)[:200]}  # fmt: skip
+        genes_hit = list(dict.fromkeys(e["gene"] for e in rows))
+        out |= {"filters": filters, "total_edges": len(rows), "total_genes": len(genes_hit)}
+        if group_by:
+            name = " ".join(str(group_by).split()).lower()
+            if name not in ("mechanism", "support"):
+                raise ValueError("group_by is mechanism or support")
+            seen: dict[str, set] = {}
+            for e in rows:
+                seen.setdefault(e[name], set()).add(e["gene"])
+            return out | {"group_by": name, "counts": [{"value": v, "genes": len(g)} for v, g in
+                                                       sorted(seen.items(), key=lambda kv: -len(kv[1]))]}  # fmt: skip
+        lim = max(1, min(int(limit), 200))
+        shown = []
+        for e in rows[:lim]:
+            row = {"gene": e["gene"], "mechanism": e["mechanism"], "support": e["support"], "eye": e["eye"],
+                   "human": e["human"], "papers": e["papers"],
+                   "sentences": {k: e[k] for k in ("stated", "hedged", "against") if e[k]},
+                   "best": {"sentence_id": e["best_sentence_id"], "pmid": e["best_pmid"], "page": e["best_page"],
+                            "quote": _quote(e["best_quote"])}}  # fmt: skip
+            if table is not None:
+                row["retigene"] = _retigene_line(table, hgnc, e["gene"])
+            shown.append(row)
+        return out | {"genes": genes_hit, "rows": shown, "rows_clipped": len(rows) > lim}
+
+
+@tool(server)
+def get_mechanism_evidence(gene: str, mechanism: str = "", offset: int = 0, limit: int = 20) -> dict[str, Any]:
+    """Every sentence behind one gene's edges in the gene-mechanism table, paged: for each sentence and
+    mechanism what it counts as (stated, hedged, against, or none: a reference entry, a cited title or a
+    negation read once), the stance of the two readings, scope (the gene or one variant), evidence type,
+    phenotype and its kind, organism, and the sentence verbatim with PMID and page. gene: a symbol, previous
+    symbol or alias. mechanism: HI, DN, GOF or LOF, or empty for all. `edges` is the gene's row per
+    mechanism. found=false: no sentence of the corpus that names a mechanism in words states one for it."""
+    from .relations import MECHANISMS
+    from .relations import mechanism as as_mechanism
+
+    cfg = Settings.from_env()
+    with _call():
+        mt = _mechanism_table(cfg)
+        symbol = _approved(cfg, gene)
+        mech = as_mechanism(mechanism) if str(mechanism or "").strip() else ""
+        edges = [e for e in mt.edges if e["gene"] == symbol and (not mech or e["mechanism"] == mech)]
+        rows = [r for r in mt.evidence.get(symbol, ()) if not mech or r["mechanism"] == mech]
+        out = {"table": mt.about(), "gene": symbol, "found": bool(rows)}
+        if _symbol(gene).upper() != symbol:
+            out["note"] = f"{_symbol(gene)} is {symbol} in HGNC"
+        if not rows:
+            return out
+        order = {"stated": 0, "hedged": 1, "against": 2, "none": 3}
+        rows.sort(key=lambda r: (order.get(r["counts_as"], 4), list(MECHANISMS).index(r["mechanism"]), r["pmid"]))
+        start, lim = max(0, int(offset)), max(1, min(int(limit), 50))
+        page = [{k: r[k] for k in ("mechanism", "counts_as", "stance", "readings", "scope", "evidence_type",
+                                   "phenotype", "phenotype_kind", "organism", "sentence_id", "pmid", "page")}
+                | {"sentence": _quote(r["sentence"], 500), "title": _quote(r["title"], 160)}
+                for r in rows[start : start + lim]]  # fmt: skip
+        keep = ("mechanism", "support", "eye", "human", "papers", "stated", "hedged", "against")
+        return out | {
+            "edges": [{k: e[k] for k in keep} for e in edges],
+            "total": len(rows),
+            "offset": start,
+            "rows": page,
+            "next_offset": start + lim if start + lim < len(rows) else None,
+        }
+
+
+@tool(server)
+def build_mechanism_table(estimate_only: bool = True, max_cost_usd: float = 3.0,
+                          genes: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Build the gene-mechanism table that find_mechanisms and get_mechanism_evidence read. ONLY when the user
+    asks to build or rebuild it: it reads every corpus sentence that states haploinsufficiency, a dominant-negative
+    effect, a gain or a loss of function, twice, with the check model (about 2,400 calls, $1-1.6 and 10-20 minutes
+    with Claude Haiku), and the code merges the readings into edges with their evidence. estimate_only=true (the
+    default): the genes, sentences, calls, tokens and cost, with no model call. Refuses when the estimate's upper
+    end exceeds max_cost_usd (0 = no limit), and stops when the calls made pass it; the replies read so far are
+    kept, so building again goes on from there. genes: these genes only (a trial). A build with the same rules,
+    model, corpus and genes is reused. Returns the build_id and the table's size; the lookups of this run read it
+    when the index holds no table (to share it, copy relations/<build_id>/ into the index's relations/)."""
+    from . import relations as R
+
+    cfg = Settings.from_env()
+    with _call():
+        only = [_approved(cfg, g) for g in _strings(genes, 2000)] or None
+        index = _index(cfg)
+        loaded = _loaded(str(index.root), index.fingerprint())
+        bid = R.build_id(cfg.models(), index.fingerprint(), only)
+        d = child_dir(cfg.data_dir / "relations", bid, "build_id")
+        if (d / R.RECORD).is_file() and (d / R.TABLE).is_file() and (d / R.EVIDENCE_TABLE).is_file():
+            rec = json.loads((d / R.RECORD).read_text(encoding="utf-8"))
+            return {"build_id": bid, "state": "COMPLETED", "reused": True} | _build_summary(rec)
+        cap = float(max_cost_usd) if max_cost_usd and max_cost_usd > 0 else float("inf")
+        try:
+            rec = R.build(d, index, models=cfg.models(), cache_dir=cfg.cache_dir, workers=cfg.workers,
+                          estimate_only=estimate_only, max_cost_usd=cap, only=only, loaded=loaded)  # fmt: skip
+        except R.CostCap as exc:
+            raise ValueError(f"{exc}: call again with a higher max_cost_usd") from None
+        if estimate_only:
+            return {"build_id": bid, "state": "ESTIMATE", "estimate": rec["estimate"], "found": rec["found"],
+                    "models": rec["models"]}  # fmt: skip
+        return {"build_id": bid, "state": "COMPLETED", "reused": False} | _build_summary(rec)
+
+
+def _build_summary(rec: dict) -> dict:
+    keep = ("built_at", "server_version", "rules_revision", "models", "edges", "genes_with_edges",
+            "edges_by_mechanism", "estimate", "total")  # fmt: skip
+    unread = rec.get("unread") or {}
+    return {k: rec[k] for k in keep if k in rec} | {
+        "genes_unread": len(unread),
+        "unread": dict(list(unread.items())[:10]),
+    }
 
 
 # ---- search ----------------------------------------------------------------------------------------

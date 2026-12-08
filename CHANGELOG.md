@@ -55,6 +55,22 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## retigene-rag 0.0.11 - Unreleased
+
+### Added
+
+- retigene-rag 0.0.11: a gene-mechanism relation table (RCHENLAB/AiScientist #124, #152 item 6): one row per
+  gene and mechanism (HI haploinsufficiency, DN dominant negative, GOF gain of function, LOF loss of function)
+  with its support (`stated`, `hedged`, `contested`, `ruled_out`), and one row per sentence behind it.
+  `relations.py` scans every corpus sentence that states one of the four in words, the check model reads each
+  gene's sentences twice (stance, scope, evidence type, phenotype, organism; no quote copied back), and the
+  code merges the readings and sets each edge by rule. `find_mechanisms` filters the edges (mechanism, gene,
+  support, eye disease, human finding) and takes RetiGene's own filters, naming the RetiGene genes without
+  such an edge; `get_mechanism_evidence` pages one gene's sentences. `build_mechanism_table` builds the
+  table, estimate only by default, with a cost cap; a build that hits the cap or loses the model writes no
+  table and keeps its replies for the next attempt. The lookups read the index's `relations/` (or
+  `RETIGENE_RELATIONS`), else the newest build in the data folder.
+
 ## atlas-expression-exploration 0.0.5 - Unreleased
 
 ### Fixed

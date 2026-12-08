@@ -53,7 +53,7 @@ The catalog is generated from each server's `pyproject.toml` and tool list by
 | Server | Version | Tools | Image |
 | --- | --- | --- | --- |
 | [`literature`](packages/literature) | 0.0.4 | `literature_search`, `search_corpus`, `deep_literature`, `extract_haploinsufficient_genes`, `literature_job_status` | `ghcr.io/lijinbio/mcp-literature:0.0.4` |
-| [`retigene-rag`](packages/retigene-rag) | 0.0.10 | `get_gene`, `find_genes`, `search_sentences`, `search_passages`, `read_passage`, `submit_curation`, `curation_status`, `get_genes`, `get_evidence`, `verify_genes`, `record_verdicts`, `evaluate`, `write_report`, `list_curations` | `ghcr.io/lijinbio/mcp-retigene-rag:0.0.10` |
+| [`retigene-rag`](packages/retigene-rag) | 0.0.11 | `get_gene`, `find_genes`, `find_mechanisms`, `get_mechanism_evidence`, `build_mechanism_table`, `search_sentences`, `search_passages`, `read_passage`, `submit_curation`, `curation_status`, `get_genes`, `get_evidence`, `verify_genes`, `record_verdicts`, `evaluate`, `write_report`, `list_curations` | `ghcr.io/lijinbio/mcp-retigene-rag:0.0.11` |
 
 ### single-cell
 

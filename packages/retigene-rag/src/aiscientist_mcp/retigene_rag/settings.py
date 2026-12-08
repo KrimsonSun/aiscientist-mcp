@@ -24,13 +24,21 @@ class Index:
     sid ``pmid:chunk:sent``, pmid, chunk, sent, page, text, prev, next), ``mechanism_cache/chunks.jsonl``
     (one passage per line: pmid, chunk, page, text), ``mechanism_cache/chunk_vecs.npy`` (one L2-normalised
     embedding per passage), ``manifest.csv`` (doc_id, citation, title, year, doi),
-    ``hgnc_complete_set.txt`` and, for the gene lookups, a RetiGene gene table release
-    (``Full_gene_table_v<version>.tsv``, here or in ``gene_table/``). A version of the AiScientist shared dataset ``retigene`` is such a folder,
+    ``hgnc_complete_set.txt``, for the gene lookups a RetiGene gene table release
+    (``Full_gene_table_v<version>.tsv``, here or in ``gene_table/``), and for the mechanism lookups a built
+    gene-mechanism table (``relations/``). A version of the AiScientist shared dataset ``retigene`` is such a folder,
     with its ``manifest.json`` of checksums."""
 
     root: Path
     hgnc_fallback: Path  # used when the index has no HGNC table; downloaded on first use
     gene_table_file: Path | None = None  # RETIGENE_GENE_TABLE; else the newest release found in the index
+    relations_dir: Path | None = None  # RETIGENE_RELATIONS; else the index's relations/ folder
+
+    @property
+    def relations(self) -> Path:
+        """The folder of the gene-mechanism relation table (``relations.py``): RETIGENE_RELATIONS, else the
+        index's ``relations/``."""
+        return self.relations_dir or self.root / "relations"
 
     @property
     def sentences(self):
@@ -123,10 +131,11 @@ class Settings:
     def from_env(cls):
         e = os.environ.get
         data_dir = Path(e("AISCI_DATA_DIR", "./aiscientist-mcp-data")).resolve() / SERVER_NAME
-        table = e("RETIGENE_GENE_TABLE", "")
+        table, rel = e("RETIGENE_GENE_TABLE", ""), e("RETIGENE_RELATIONS", "")
         index = Index(Path(e("RETIGENE_INDEX", "")).expanduser(),
                       Path(e("RETIGENE_HGNC", str(data_dir / "hgnc_complete_set.txt"))),
-                      Path(table).expanduser() if table else None)  # fmt: skip
+                      Path(table).expanduser() if table else None,
+                      Path(rel).expanduser() if rel else None)  # fmt: skip
         return cls(
             index=index,
             data_dir=data_dir,

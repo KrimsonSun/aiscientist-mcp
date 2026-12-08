@@ -156,10 +156,10 @@
       "server": "retigene-rag",
       "category": "literature",
       "package": "aiscientist-mcp-retigene-rag",
-      "version": "0.0.10",
+      "version": "0.0.11",
       "description": "MCP server: answer a gene-property question from the RetiGene papers, with a verbatim quote, PMID and page per gene",
       "entry_point": "retigene-rag-mcp",
-      "image": "ghcr.io/lijinbio/mcp-retigene-rag:0.0.10",
+      "image": "ghcr.io/lijinbio/mcp-retigene-rag:0.0.11",
       "path": "packages/retigene-rag",
       "tools": [
         {
@@ -169,6 +169,18 @@
         {
           "name": "find_genes",
           "description": "Every gene in the RetiGene gene table that meets ALL the conditions given, with the exact count; the"
+        },
+        {
+          "name": "find_mechanisms",
+          "description": "The gene-mechanism table: which disease mechanism the RetiGene papers state for each gene, read from"
+        },
+        {
+          "name": "get_mechanism_evidence",
+          "description": "Every sentence behind one gene's edges in the gene-mechanism table, paged: for each sentence and"
+        },
+        {
+          "name": "build_mechanism_table",
+          "description": "Build the gene-mechanism table that find_mechanisms and get_mechanism_evidence read. ONLY when the user"
         },
         {
           "name": "search_sentences",

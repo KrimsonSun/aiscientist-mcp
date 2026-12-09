@@ -21,7 +21,14 @@ runs inside the caller's existing GPU allocation and the call returns its comple
 A failed inline inference is an MCP error, and polling retains the failed task's evidence.
 
 Successful results retain `n_cells`, `n_cell_types`, `label_counts`, `predictions_csv`,
-`model_dir`, and `species_harmonization`. Task identity is supplied by the shared runtime;
+`model_dir`, and `species_harmonization`. The annotation also draws two figures,
+`figures/scgpt_umap_labels.png` (the predicted labels) and `figures/scgpt_umap_confidence.png`
+(the per-cell confidence), on the query's own `obsm["X_umap"]` when it has a finite one, else on a
+UMAP computed with a fixed seed (counts normalised to 10,000 per cell and log1p, 2,000 highly
+variable genes, PCA, 15 neighbours); `embedding` says which, and `data/scgpt_umap.csv` keeps the
+coordinates. Predictions are joined to the query by barcode; `cells_without_prediction` and
+`predictions_not_in_query` count the cells on one side only. A figure that cannot be drawn (fewer
+than 10 cells and no UMAP) leaves `figures` empty with `figures_error`; the labels stand. Task identity is supplied by the shared runtime;
 `artifact_root` identifies the deliverables for a client-owned adapter. Individual cell labels
 and confidences live in `artifacts/data/scgpt_predictions.csv`, not in a large inline response.
 The query and trained model are never modified. New AnnData checkpoints can encode indices or
@@ -36,6 +43,28 @@ report explicitly states the name-based orthology assumption. The prior mouse-re
 against a human-retina model showed stronger agreement for neurons than glial/vascular cells;
 check those classes independently against markers, including high-confidence calls.
 
+`scgpt_compare(analysis_id="default", reference=None, markers=None, rerun=False)` sets the
+labels of the analysis' completed annotation against the query's own groups and marker genes. It
+needs no GPU (`SCGPT_COMPARE_SLURM`, default `--cpus-per-task=4 --mem=32G --time=00:30:00`).
+`reference` names obs columns (clusters or labels); without it, the columns named `leiden`,
+`louvain`, `seurat_clusters`, `clusters`, `cluster`, `majorclass`, `cell_type`, `celltype`,
+`cell_type_annotation`, `annotation` or `subclass` (at most three), else Leiden clusters computed
+here (resolution 1.0, igraph). Per reference column: `tables/scgpt_vs_<column>_confusion.csv`,
+`figures/scgpt_vs_<column>_heatmap.png` and the agreement: majority agreement (the fraction of
+cells whose label is their group's most common one), adjusted Rand index, normalised mutual
+information, the groups below 50% purity, and exact name agreement, which is rough because the
+reference taxonomy names classes differently. For the first column it draws the reference beside
+the predicted labels on the same UMAP and the confidence by group. `markers` maps a cell type to
+its genes (matched to the query's names, ignoring case; missing genes are listed); without it, the
+top three genes of each group of the first column (Wilcoxon against the rest, log2 fold change at
+least 1, expressed in at least 25% of the group, ribosomal and mitochondrial genes left out). Both
+give `figures/scgpt_marker_dotplot.png` and `tables/scgpt_marker_expression.csv` by predicted label.
+The whole comparison is in `tables/scgpt_comparison.json`. Agreement with clusters is not accuracy.
+A new annotation of the analysis removes the earlier comparison's files.
+
+The figures and the comparison run in the scientific interpreter (`figures.py`), with scanpy
+1.11.5, matplotlib 3.10.9 and scikit-learn 1.7.2 of the recorded environment.
+
 ## Settings
 
 | Variable | Meaning |
@@ -47,6 +76,7 @@ check those classes independently against markers, including high-confidence cal
 | `SCGPT_MODEL_ROOTS` | Roots containing approved model directories for `model_dir` overrides. |
 | `SCGPT_REFACTOR` | Trusted validated harness directory; default `/opt/scgpt/scGPT_refactor`. |
 | `SCGPT_INFERENCE_PYTHON` | Scientific interpreter containing the original torch/scGPT stack. Default: the image's recorded interpreter, otherwise the current Python. |
+| `SCGPT_COMPARE_SLURM` | Slurm options of `scgpt_compare`, which needs no GPU; `AISCI_SLURM` does not apply to it. Default `--cpus-per-task=4 --mem=32G --time=00:30:00`. |
 | `SCGPT_REQUIRE_CUDA` | `1` (default) checks CUDA before preprocessing. `0` is an explicit operator setting for CPU diagnostics or synthetic harness tests, not evidence of a GPU run. |
 | `AISCI_EXECUTOR` | Shared `slurm` (default), `local`, or `inline` executor. |
 | `AISCI_SLURM` | Defaults to `--partition=gpu --gres=gpu:1 --cpus-per-task=4 --mem=32G --time=01:00:00`; set the site's authorized account/partition. |
@@ -70,7 +100,7 @@ It adds a separate MCP environment and records the original scientific interpret
 
 ```bash
 docker build --platform linux/amd64 \
-  -f containers/scgpt-annotation/Dockerfile -t mcp-scgpt-annotation:0.0.3 .
+  -f containers/scgpt-annotation/Dockerfile -t mcp-scgpt-annotation:0.0.4 .
 ```
 
 `SCGPT_BASE_IMAGE` can override the recorded official base with an approved OCI reference.
@@ -84,7 +114,11 @@ worker launcher. A release requires its actual built image digest and GPU regres
 `uv run pytest packages/scgpt-annotation` checks the real MCP schema/stdio/inline/local paths,
 Slurm GPU request, input/model admission, original species-harmonization rule and label summary.
 Its small harness is explicitly synthetic and only verifies orchestration. It does not load
-trained weights or claim GPU/model output parity.
+trained weights or claim GPU/model output parity. `tests/test_scgpt_figures.py` checks the figures
+and the comparison on a synthetic three-class query whose labels are written from its own classes
+(one class given another name, five cells unlabelled, rows shuffled): the barcode join, the counts,
+the contingency table, the agreement, the computed UMAP and clusters, markers asked for and found,
+and that a new annotation removes the earlier comparison.
 
 For real parity, use the same approved query, model and validated harness in the old deployment
 and this worker. Compare barcode-aligned predictions and confidence values, label counts and

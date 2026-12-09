@@ -457,7 +457,13 @@ def find_mechanisms(mechanisms: list[str] | None = None, genes: list[str] | None
                     support: list[str] | None = None, eye: bool = False, human: bool = False,
                     phenotypes: list[str] | None = None, inheritance: list[str] | None = None, status: str = "",
                     group_by: str = "", limit: int = 40) -> dict[str, Any]:  # fmt: skip
-    """The gene-mechanism table: which disease mechanism the RetiGene papers state for each gene, read from
+    """The genes the RetiGene papers state a mechanism for (HI, DN, GOF, LOF), from a table read once from the
+    whole corpus: every edge meeting ALL conditions, complete. support: stated (default), hedged, contested,
+    ruled_out or any; eye, human; RetiGene's phenotypes, inheritance, status as in find_genes.
+
+    # find_mechanisms
+
+    The gene-mechanism table: which disease mechanism the RetiGene papers state for each gene, read from
     every sentence of the corpus that names one (built once; `table` says when and by which model). Every
     edge that meets ALL the conditions, with the counts; the list is complete for the table. mechanisms: HI
     (haploinsufficiency), DN (dominant negative), GOF (gain of function), LOF (loss of function). support
@@ -539,7 +545,12 @@ def find_mechanisms(mechanisms: list[str] | None = None, genes: list[str] | None
 
 @tool(server)
 def get_mechanism_evidence(gene: str, mechanism: str = "", offset: int = 0, limit: int = 20) -> dict[str, Any]:
-    """Every sentence behind one gene's edges in the gene-mechanism table, paged: for each sentence and
+    """One gene's sentences in the gene-mechanism table, paged: what each counts as (stated, hedged, against,
+    none), verbatim with PMID and page. gene: a symbol or an HGNC alias; mechanism: HI, DN, GOF, LOF or empty.
+
+    # get_mechanism_evidence
+
+    Every sentence behind one gene's edges in the gene-mechanism table, paged: for each sentence and
     mechanism what it counts as (stated, hedged, against, or none: a reference entry, a cited title or a
     negation read once), the stance of the two readings, scope (the gene or one variant), evidence type,
     phenotype and its kind, organism, and the sentence verbatim with PMID and page. gene: a symbol, previous
@@ -580,7 +591,12 @@ def get_mechanism_evidence(gene: str, mechanism: str = "", offset: int = 0, limi
 @tool(server)
 def build_mechanism_table(estimate_only: bool = True, max_cost_usd: float = 3.0,
                           genes: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
-    """Build the gene-mechanism table that find_mechanisms and get_mechanism_evidence read. ONLY when the user
+    """Build the gene-mechanism table, ONLY when the user asks: about 2,400 model calls, $1-1.6 with Claude
+    Haiku. estimate_only (default true): its size and cost, no model call; max_cost_usd caps it.
+
+    # build_mechanism_table
+
+    Build the gene-mechanism table that find_mechanisms and get_mechanism_evidence read. ONLY when the user
     asks to build or rebuild it: it reads every corpus sentence that states haploinsufficiency, a dominant-negative
     effect, a gain or a loss of function, twice, with the check model (about 2,400 calls, $1-1.6 and 10-20 minutes
     with Claude Haiku), and the code merges the readings into edges with their evidence. estimate_only=true (the

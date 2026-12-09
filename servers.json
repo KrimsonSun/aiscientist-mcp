@@ -172,15 +172,15 @@
         },
         {
           "name": "find_mechanisms",
-          "description": "The gene-mechanism table: which disease mechanism the RetiGene papers state for each gene, read from"
+          "description": "The genes the RetiGene papers state a mechanism for (HI, DN, GOF, LOF), from a table read once from the"
         },
         {
           "name": "get_mechanism_evidence",
-          "description": "Every sentence behind one gene's edges in the gene-mechanism table, paged: for each sentence and"
+          "description": "One gene's sentences in the gene-mechanism table, paged: what each counts as (stated, hedged, against,"
         },
         {
           "name": "build_mechanism_table",
-          "description": "Build the gene-mechanism table that find_mechanisms and get_mechanism_evidence read. ONLY when the user"
+          "description": "Build the gene-mechanism table, ONLY when the user asks: about 2,400 model calls, $1-1.6 with Claude"
         },
         {
           "name": "search_sentences",

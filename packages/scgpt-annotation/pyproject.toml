@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiscientist-mcp-scgpt-annotation"
-version = "0.0.3"
+version = "0.0.4"
 description = "GPU reference-based single-cell annotation using the validated scGPT harness"
 requires-python = ">=3.11"
 license = "MIT"

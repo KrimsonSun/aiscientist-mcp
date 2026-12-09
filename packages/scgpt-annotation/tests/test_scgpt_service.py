@@ -15,45 +15,6 @@ from aiscientist_mcp.scgpt_annotation.settings import admitted
 from aiscientist_mcp.scgpt_annotation.worker import label_counts
 
 
-@pytest.fixture
-def fixture_harness(tmp_path, monkeypatch):
-    import anndata as ad
-    import numpy as np
-    import pandas as pd
-
-    query = tmp_path / "query.h5ad"
-    ad.AnnData(
-        np.ones((3, 2)), obs=pd.DataFrame(index=["AAA", "BBB", "CCC"]), var=pd.DataFrame(index=["RHO", "ARR3"])
-    ).write_h5ad(query)
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "best_model.pt").write_text("unit-test placeholder, not a model")
-    (model / "vocab.json").write_text(json.dumps({"RHO": 1, "ARR3": 2}))
-    (model / "id2type.json").write_text('{"0":"Rod","1":"Cone"}')
-    (model / "dev_train_args.yml").write_text("fixture: true\n")
-    harness = tmp_path / "fixture_harness"
-    harness.mkdir()
-    (harness / "step1_preprocess.py").write_text(
-        "from pathlib import Path\nassert Path('../download/query.h5ad').is_file()\n"
-        "assert Path('../download/reference_model/vocab.json').is_file()\n"
-    )
-    (harness / "step2_inference.py").write_text(
-        "from pathlib import Path\np=Path('outdir_step2');p.mkdir()\n"
-        "(p/'predictions.csv').write_text('barcode,predictions,confidence\\nAAA,Rod,0.98\\nBBB,Rod,0.95\\nCCC,Cone,0.81\\n')\n"
-    )
-    for key, value in {
-        "AISCI_DATA_DIR": str(tmp_path / "data"),
-        "AISCI_EXECUTOR": "inline",
-        "SCGPT_DATASET": str(query),
-        "SCGPT_MODEL_DIR": str(model),
-        "SCGPT_REFACTOR": str(harness),
-        "SCGPT_INFERENCE_PYTHON": sys.executable,
-        "SCGPT_REQUIRE_CUDA": "0",
-    }.items():
-        monkeypatch.setenv(key, value)
-    return query, model, harness
-
-
 def test_label_summary_preserves_original_counts(tmp_path):
     path = tmp_path / "predictions.csv"
     path.write_text("barcode,prediction,confidence\na,Rod,0.9\nb,Cone,0.8\nc,Rod,0.7\nd,,0.1\n")
@@ -69,12 +30,18 @@ def test_real_mcp_worker_transport_with_fixture_harness(fixture_harness):
 
     async def check():
         async with Client(server, read_timeout_seconds=60) as client:
-            assert {t.name for t in (await client.list_tools()).tools} == {"scgpt_annotate", "scgpt_job_status"}
+            assert {t.name for t in (await client.list_tools()).tools} == {
+                "scgpt_annotate",
+                "scgpt_compare",
+                "scgpt_job_status",
+            }
             result = await client.call_tool("scgpt_annotate", {"analysis_id": "fixture"})
             assert not result.is_error, result
             result = result.structured_content
             assert result["state"] == "COMPLETED"
             assert result["n_cells"] == 3 and result["label_counts"] == {"Rod": 2, "Cone": 1}
+            # Three cells have no UMAP and cannot have one computed: the labels stand, without figures.
+            assert result["figures"] == [] and "too few" in result["figures_error"]
             assert result["species_harmonization"]["rule"] == "none"
             assert Path(result["predictions_csv"]).is_file()
             polled = await client.call_tool(
@@ -144,7 +111,7 @@ def test_stdio_lists_without_loading_gpu_libraries(fixture_harness):
         "tools",
     ]
     out = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=30)
-    assert {tool["name"] for tool in json.loads(out.stdout)} == {"scgpt_annotate", "scgpt_job_status"}
+    assert {tool["name"] for tool in json.loads(out.stdout)} == {"scgpt_annotate", "scgpt_compare", "scgpt_job_status"}
 
 
 def test_harmonization_retains_the_existing_threshold_rule(tmp_path):

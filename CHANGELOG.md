@@ -55,6 +55,25 @@ versioned on its own ([Semantic Versioning](https://semver.org/)) and released w
 - A README catalog grouped by category, generated with `servers.json` by `index_servers.py`
   (`--check` in CI).
 
+## scgpt-annotation 0.0.4 - Unreleased
+
+### Added
+
+- scgpt-annotation 0.0.4: `scgpt_annotate` draws the UMAP of the predicted labels
+  (`figures/scgpt_umap_labels.png`) and of the per-cell confidence (`figures/scgpt_umap_confidence.png`), on
+  the query's own `X_umap` when it has one, else on a UMAP computed with a fixed seed; `embedding` says which,
+  and `data/scgpt_umap.csv` keeps the coordinates. The annotation used to return the prediction table only, so
+  an AiScientist chat had no figure of it (RCHENLAB/AiScientist issue 179, production run P7). A figure that
+  cannot be drawn leaves the labels as they are, with `figures_error`.
+- scgpt-annotation 0.0.4: `scgpt_compare` sets the labels of an analysis' annotation against the query's own
+  clusters or labels and marker genes, in a CPU job (`SCGPT_COMPARE_SLURM`): per reference column a
+  contingency table, the agreement (majority agreement, adjusted Rand index, normalised mutual information,
+  the groups below 50% purity, exact name agreement) and a heatmap; the reference beside the predicted labels
+  on the same UMAP; the confidence by group; a dot plot and table of marker genes by predicted label (the
+  markers asked for, or the top genes of each reference group). Without a cluster or label column it computes
+  Leiden clusters. The skill promised this check, and AiScientist had no tool for it. Cells are joined by
+  barcode. A new annotation removes the earlier comparison's files.
+
 ## atlas-expression-exploration 0.0.5 - Unreleased
 
 ### Fixed

@@ -308,7 +308,7 @@ provides-extras = ["embed", "test"]
 
 [[package]]
 name = "aiscientist-mcp-scgpt-annotation"
-version = "0.0.3"
+version = "0.0.4"
 source = { editable = "packages/scgpt-annotation" }
 dependencies = [
     { name = "aiscientist-mcp-common" },

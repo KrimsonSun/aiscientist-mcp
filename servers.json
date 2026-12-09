@@ -224,10 +224,10 @@
       "server": "scgpt-annotation",
       "category": "single-cell",
       "package": "aiscientist-mcp-scgpt-annotation",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "description": "GPU reference-based single-cell annotation using the validated scGPT harness",
       "entry_point": "scgpt-annotation-mcp",
-      "image": "ghcr.io/lijinbio/mcp-scgpt-annotation:0.0.3",
+      "image": "ghcr.io/lijinbio/mcp-scgpt-annotation:0.0.4",
       "path": "packages/scgpt-annotation",
       "tools": [
         {
@@ -235,8 +235,12 @@
           "description": "Transfer per-cell labels and confidence from an approved pretrained reference atlas using the"
         },
         {
+          "name": "scgpt_compare",
+          "description": "Check scGPT labels against the query's own clusters or labels and marker genes, without a GPU."
+        },
+        {
           "name": "scgpt_job_status",
-          "description": "Poll GPU annotation. COMPLETED includes predictions_csv, label counts and species provenance;"
+          "description": "Poll an annotation or comparison task. COMPLETED includes predictions_csv, label counts and"
         }
       ]
     },
